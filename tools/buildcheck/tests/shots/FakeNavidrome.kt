@@ -71,6 +71,8 @@ class FakeNavidrome : AutoCloseable {
     @Volatile var bytesPerSecond = 0
     private val link = Any()
     private var linkFreeAt = 0L
+    /** Called before an album's songs are sent (with its id): can hold the answer back. */
+    @Volatile var beforeAlbum: (String) -> Unit = {}
     /** How each request for a song is answered, by the song's place (0, 1, …) and how many times it's been asked for (1, 2, …). */
     @Volatile var plan: (song: Int, attempt: Int) -> Reply = { _, _ -> Reply.Whole }
 
@@ -149,8 +151,8 @@ class FakeNavidrome : AutoCloseable {
             "getSong" -> songs[params["id"]]?.let { json(out, "\"song\":${songJson(it)}") }
                 ?: json(out, error(70, "Song not found"))
             "getRandomSongs" -> json(out, "\"randomSongs\":{\"song\":[${songs.values.joinToString(",") { songJson(it) }}]}")
-            "getAlbum" -> json(out, "\"album\":{\"id\":\"al1\",\"name\":\"Album\",\"artist\":\"Artist\",\"song\":[" +
-                songs.values.joinToString(",") { songJson(it) } + "]}")
+            "getAlbum" -> beforeAlbum(params["id"].orEmpty()).let { json(out, "\"album\":{\"id\":\"al1\",\"name\":\"Album\",\"artist\":\"Artist\",\"song\":[" +
+                songs.values.joinToString(",") { songJson(it) } + "]}") }
             else -> json(out, error(70, "Not here"))
         }
     }

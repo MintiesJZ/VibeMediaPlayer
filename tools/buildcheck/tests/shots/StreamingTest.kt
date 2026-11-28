@@ -1015,4 +1015,35 @@ class StreamingTest {
         assertEquals("song 1: reported=false", atEachSong.last())
         s.onDestroy()
     }
+
+    /**
+     * Two choices of music, the first still being fetched when the second
+     * is made: the second plays.  (The first, arriving later, replaced it.)
+     */
+    @Test
+    fun theLatestChoiceOfMusicWins() {
+        server.addSongs(4, seconds = 30)
+        val ids = server.songs.keys.toList()
+        val s = Robolectric.buildService(MediaService::class.java).create().get()
+        looper.idle()
+        val answer = java.util.concurrent.CountDownLatch(1)
+        val first = java.util.concurrent.atomic.AtomicBoolean(true)
+        server.beforeAlbum = { if (first.getAndSet(false)) answer.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+        val playAll = MediaService::class.java.getDeclaredMethod("handleCustomAction", String::class.java, android.os.Bundle::class.java)
+            .apply { isAccessible = true }
+        fun choose(song: Int) = playAll.invoke(s, MediaService.ACTION_PLAY_ALL, android.os.Bundle().apply {
+            putString(MediaService.EXTRA_PARENT_ID, MediaService.albumNodeId("al1"))
+            putString(MediaService.EXTRA_START_ID, "sub:${ids[song]}")
+            putBoolean(MediaService.EXTRA_SHUFFLE, false)
+        })
+        choose(0)                                  // slow to come
+        drive(s, 500)
+        choose(2)
+        drive(s, 5_000, until = { s.player().currentMediaItem?.mediaId == "sub:${ids[2]}" })
+        assertEquals("sub:${ids[2]}", s.player().currentMediaItem?.mediaId)
+        answer.countDown()                         // the first choice's songs arrive
+        drive(s, 2_000)
+        assertEquals("the latest choice", "sub:${ids[2]}", s.player().currentMediaItem?.mediaId)
+        s.onDestroy()
+    }
 }

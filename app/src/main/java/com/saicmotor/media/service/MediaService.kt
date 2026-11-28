@@ -2106,7 +2106,16 @@ class MediaService : MediaBrowserServiceCompat() {
 
     // Queue management
 
+    /**
+     * The driver's choices of music so far.  A choice's songs come from the
+     * server, which takes a while on a weak signal: by the time they come,
+     * another choice may have been made, and the latest is what plays.  (A
+     * choice that was slow to come replaced the one made after it.)
+     */
+    private var choices = 0
+
     private fun playFromMediaId(mediaId: String, extras: Bundle?) {
+        val choice = ++choices
         if (mediaId == SHUFFLE_ALL_ID) {
             serviceScope.launch { startLibraryShuffle() }
             return
@@ -2117,6 +2126,7 @@ class MediaService : MediaBrowserServiceCompat() {
             if (parentId != null) {
                 // Build the whole queue from the browse parent so next/previous work.
                 val items = playableChildren(parentId)
+                if (choice != choices) return@launch
                 val start = items.indexOfFirst { it.mediaId == mediaId }
                 if (start >= 0) {
                     playQueue(items, start, 0L, ResumeStore.QueueKind.BROWSE, parentId, durationHint)
@@ -2126,6 +2136,7 @@ class MediaService : MediaBrowserServiceCompat() {
             // Fallback: a single song (e.g. picked in the launcher, which doesn't
             // pass back the details we attached when it browsed).
             val item = resolveMediaItem(mediaId, extras) ?: lookUpSong(mediaId) ?: return@launch
+            if (choice != choices) return@launch
             playQueue(listOf(item), 0, 0L, ResumeStore.QueueKind.SINGLE, null, durationHint)
         }
     }
@@ -2136,9 +2147,10 @@ class MediaService : MediaBrowserServiceCompat() {
      * it.  [startSongMediaId] picks the first song.
      */
     private fun playAll(parentId: String, shuffle: Boolean?, startSongMediaId: String?) {
+        val choice = ++choices
         serviceScope.launch {
             val items = playableChildren(parentId)
-            if (items.isEmpty()) return@launch
+            if (items.isEmpty() || choice != choices) return@launch
             if (shuffle != null) player.shuffleModeEnabled = shuffle
             val start = when {
                 startSongMediaId != null  -> items.indexOfFirst { it.mediaId == startSongMediaId }.coerceAtLeast(0)
