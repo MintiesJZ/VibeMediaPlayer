@@ -134,6 +134,11 @@ are the main thread here.
 screen.  Every text colour must stay 4.5:1 or better on its backgrounds in
 both skins (`textIsReadableInBothSkins`).
 
+The widgets' buttons go straight to MediaService, as the notification's do
+(up to 1.0.22 they were a broadcast, which both the 2x1 and the 2x2
+widget's receivers heard: play / pause twice, next two songs), and a widget
+added is shown what the others show (`WidgetUpdater.refresh`).
+
 ## How the car talks to the app (learned from the firmware)
 
 - **Launcher mode commands**: the launcher calls `startService` on
@@ -234,7 +239,11 @@ both skins (`textIsReadableInBothSkins`).
   do.  What's handed out carries the Navidrome login (the cover addresses
   hold the username and a token), so any other app is refused, and the log
   says which.  Songs handed out don't say where they're streamed from: the
-  player works that out itself (`resolveMediaItem`).
+  player works that out itself (`resolveMediaItem`).  The launcher's
+  services pass a request for a list on to MediaService through one
+  subscription per list, however many ask (`LauncherProxyService.waiting`):
+  a second subscription to a list replaces the first's callback, and up to
+  1.0.22 the first request then never got an answer.
 - **Updating itself**: *Check for updates* only looks; a newer version
   found is shown with Install / Not now and what's new in it (and in any
   versions between: the latest release's `changes.txt`,
@@ -334,6 +343,9 @@ both skins (`textIsReadableInBothSkins`).
   (telling the car, the notification, the widgets, saving) waits until
   it's all in and is done once (`settingQueue`, `songChanged`).  All at
   once, the music waited half a second for it when the car started.
+- A choice of music (an album, an artist, a song) plays once its songs
+  come from the server, and only the latest choice does (`choices`): up to
+  1.0.22 one slow to come replaced a choice made after it.
 - Ogg is the first kind of file tried for a song (`KnownDurationExtractors`):
   one read back from the cache comes with nothing to say what it is, and
   seven other readers each had a look first.
