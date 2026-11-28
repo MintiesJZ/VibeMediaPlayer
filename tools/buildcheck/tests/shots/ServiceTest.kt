@@ -1530,6 +1530,17 @@ class ServiceTest {
         assertEquals("another app", null, forLauncher.onGetRoot("org.example.player", 10_123, null))
     }
 
+    /** The launcher's browse services say which they are in the log (they said nothing: ": connected to the player"). */
+    @Test
+    fun theBrowseServicesNameThemselvesInTheLog() {
+        val forLauncher = Robolectric.buildService(com.saicmotor.media.mbs.Usb1MediaBrowserService::class.java).get()
+        val callback = com.saicmotor.media.mbs.LauncherProxyService::class.java.getDeclaredField("connectionCallback")
+            .apply { isAccessible = true }.get(forLauncher) as android.support.v4.media.MediaBrowserCompat.ConnectionCallback
+        callback.onConnectionFailed()
+        val said = org.robolectric.shadows.ShadowLog.getLogsForTag("CarMedia.Launcher").map { it.msg }
+        assertTrue(said.toString(), "Usb1MediaBrowserService: couldn't connect to the player" in said)
+    }
+
     /**
      * The songs handed out when browsing don't say where they're streamed
      * from (that address carries the login): the player works it out itself.

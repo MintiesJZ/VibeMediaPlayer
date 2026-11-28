@@ -22,6 +22,8 @@ abstract class LauncherProxyService : MediaBrowserServiceCompat() {
     private companion object { const val TAG = "CarMedia.Launcher" }
 
     private lateinit var mediaBrowser: MediaBrowserCompat
+    /** Which of the launcher's services this is, for the log. */
+    private val name get() = javaClass.simpleName
     /** Requests that arrived before we'd connected to MediaService. */
     private val pending = mutableListOf<Pair<String, Result<MutableList<MediaBrowserCompat.MediaItem>>>>()
 
@@ -30,15 +32,15 @@ abstract class LauncherProxyService : MediaBrowserServiceCompat() {
             // setSessionToken() may only be called once per service instance;
             // MediaBrowserCompat reconnects after transient disconnects.
             if (sessionToken == null) setSessionToken(mediaBrowser.sessionToken)
-            Log.i(TAG, "${javaClass.simpleName}: connected to the player; user=${android.os.Process.myUserHandle()}")
+            Log.i(TAG, "$name: connected to the player; user=${android.os.Process.myUserHandle()}")
             pending.forEach { (parentId, result) -> forward(parentId, result) }
             pending.clear()
         }
         override fun onConnectionFailed() {
-            Log.w(TAG, "${javaClass.simpleName}: couldn't connect to the player")
+            Log.w(TAG, "$name: couldn't connect to the player")
         }
         override fun onConnectionSuspended() {
-            Log.w(TAG, "${javaClass.simpleName}: player went away; restarting")
+            Log.w(TAG, "$name: player went away; restarting")
             // MediaService is gone: its session token is now stale.  (It's
             // in this process, so this shouldn't happen while we're here.)
             // Start again, so the launcher's next bind gets the new token.
