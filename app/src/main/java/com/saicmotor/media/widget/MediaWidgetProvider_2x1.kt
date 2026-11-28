@@ -4,7 +4,6 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
-import com.saicmotor.media.service.MediaService
 import com.saicmotor.media.ui.activity.MainActivity
 
 class MediaWidgetProvider_2x1 : AppWidgetProvider() {
@@ -17,21 +16,6 @@ class MediaWidgetProvider_2x1 : AppWidgetProvider() {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
-            "com.saicmotor.media.widget.play_pause" ->
-                context.startService(
-                    Intent(context, MediaService::class.java)
-                        .setAction(MediaService.ACTION_PLAY_PAUSE)
-                )
-            "com.saicmotor.media.widget.previous" ->
-                context.startService(
-                    Intent(context, MediaService::class.java)
-                        .setAction(MediaService.ACTION_PREVIOUS)
-                )
-            "com.saicmotor.media.widget.next" ->
-                context.startService(
-                    Intent(context, MediaService::class.java)
-                        .setAction(MediaService.ACTION_NEXT)
-                )
             else -> super.onReceive(context, intent)
         }
     }

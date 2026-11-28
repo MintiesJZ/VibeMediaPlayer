@@ -9,6 +9,7 @@ import android.os.UserManager
 import android.util.Log
 import android.widget.RemoteViews
 import com.saicmotor.media.R
+import com.saicmotor.media.service.MediaService
 import com.saicmotor.media.ui.activity.MainActivity
 
 /**
@@ -38,9 +39,7 @@ object WidgetUpdater {
         views.setTextViewText(R.id.widget_title, title.ifEmpty { context.getString(R.string.app_name) })
         views.setOnClickPendingIntent(R.id.widget_root, pendingLaunch(context))
 
-        manager.updateAppWidget(
-            ComponentName(context, MediaWidgetProvider_1x1::class.java), views
-        )
+        update(context, manager, MediaWidgetProvider_1x1::class.java, views)
     }
 
     private fun update2x1(
@@ -55,13 +54,11 @@ object WidgetUpdater {
             if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
         )
         views.setOnClickPendingIntent(R.id.widget_root,    pendingLaunch(context))
-        views.setOnClickPendingIntent(R.id.btn_previous,   pendingWidget(context, "com.saicmotor.media.widget.previous"))
-        views.setOnClickPendingIntent(R.id.btn_play_pause, pendingWidget(context, "com.saicmotor.media.widget.play_pause"))
-        views.setOnClickPendingIntent(R.id.btn_next,       pendingWidget(context, "com.saicmotor.media.widget.next"))
+        views.setOnClickPendingIntent(R.id.btn_previous,   pendingPlayer(context, MediaService.ACTION_PREVIOUS, 20))
+        views.setOnClickPendingIntent(R.id.btn_play_pause, pendingPlayer(context, MediaService.ACTION_PLAY_PAUSE, 21))
+        views.setOnClickPendingIntent(R.id.btn_next,       pendingPlayer(context, MediaService.ACTION_NEXT, 22))
 
-        manager.updateAppWidget(
-            ComponentName(context, MediaWidgetProvider_2x1::class.java), views
-        )
+        update(context, manager, MediaWidgetProvider_2x1::class.java, views)
     }
 
     private fun update2x2(
@@ -76,14 +73,16 @@ object WidgetUpdater {
             if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
         )
         views.setOnClickPendingIntent(R.id.widget_root,     pendingLaunch(context))
-        views.setOnClickPendingIntent(R.id.btn_previous,    pendingWidget(context, "com.saicmotor.media.widget.previous"))
-        views.setOnClickPendingIntent(R.id.btn_play_pause,  pendingWidget(context, "com.saicmotor.media.widget.play_pause"))
-        views.setOnClickPendingIntent(R.id.btn_next,        pendingWidget(context, "com.saicmotor.media.widget.next"))
+        views.setOnClickPendingIntent(R.id.btn_previous,    pendingPlayer(context, MediaService.ACTION_PREVIOUS, 20))
+        views.setOnClickPendingIntent(R.id.btn_play_pause,  pendingPlayer(context, MediaService.ACTION_PLAY_PAUSE, 21))
+        views.setOnClickPendingIntent(R.id.btn_next,        pendingPlayer(context, MediaService.ACTION_NEXT, 22))
 
-        manager.updateAppWidget(
-            ComponentName(context, MediaWidgetProvider_2x2::class.java), views
-        )
+        update(context, manager, MediaWidgetProvider_2x2::class.java, views)
     }
+
+    /** Every [provider] widget on the screens. */
+    private fun update(context: Context, manager: AppWidgetManager, provider: Class<*>, views: RemoteViews) =
+        manager.updateAppWidget(manager.getAppWidgetIds(ComponentName(context, provider)), views)
 
     private fun pendingLaunch(context: Context): PendingIntent =
         PendingIntent.getActivity(
@@ -94,10 +93,16 @@ object WidgetUpdater {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-    private fun pendingWidget(context: Context, action: String): PendingIntent =
-        PendingIntent.getBroadcast(
-            context, action.hashCode(),
-            Intent(action).setPackage(context.packageName),
+    /**
+     * A widget button: straight to the player, as the notification's are.
+     * (They were a broadcast to the app, which reached both the 2x1 and the
+     * 2x2 widget's receiver: play / pause toggled twice, so nothing
+     * happened, and next skipped two songs.)
+     */
+    private fun pendingPlayer(context: Context, action: String, requestCode: Int): PendingIntent =
+        PendingIntent.getService(
+            context, requestCode,
+            Intent(context, MediaService::class.java).setAction(action),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 }

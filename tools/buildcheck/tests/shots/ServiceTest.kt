@@ -1552,4 +1552,43 @@ class ServiceTest {
         val from = playable.localConfiguration!!.uri.toString()
         assertTrue(from, from.startsWith("http://127.0.0.1:9/rest/stream") && "id=s1" in from)
     }
+
+    /**
+     * A widget button does what it says once: the 2x1 and 2x2 widgets
+     * listen for the same buttons, and a press used to reach both (play /
+     * pause twice, so nothing happened; next skipped two songs).
+     */
+    @Test
+    fun aWidgetButtonActsOnce() {
+        service()
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val widgets = shadowOf(manager)
+        val small = widgets.createWidget(com.saicmotor.media.widget.MediaWidgetProvider_2x1::class.java, com.saicmotor.media.R.layout.widget_2x1)
+        val large = widgets.createWidget(com.saicmotor.media.widget.MediaWidgetProvider_2x2::class.java, com.saicmotor.media.R.layout.widget_2x2)
+        com.saicmotor.media.widget.WidgetUpdater.pushAll(app, "Song 1", "Artist", isPlaying = false)
+        for (widget in listOf(small, large)) {
+            for ((button, action) in listOf(com.saicmotor.media.R.id.btn_next to MediaService.ACTION_NEXT,
+                                            com.saicmotor.media.R.id.btn_play_pause to MediaService.ACTION_PLAY_PAUSE)) {
+                while (shadowOf(app).nextStartedService != null) Unit
+                widgetButton(widgets, widget, button).send()
+                looper.idle()
+                val started = generateSequence { shadowOf(app).nextStartedService }.map { it.action }.toList()
+                assertEquals("widget $widget", listOf(action), started)
+            }
+        }
+    }
+
+    /** What pressing [button] on widget [id] sends (Robolectric doesn't click through RemoteViews). */
+    private fun widgetButton(widgets: org.robolectric.shadows.ShadowAppWidgetManager, id: Int, button: Int): android.app.PendingIntent {
+        val info = (org.robolectric.shadows.ShadowAppWidgetManager::class.java.getDeclaredField("widgetInfos")
+            .apply { isAccessible = true }.get(widgets) as Map<*, *>)[id]!!
+        val views = info.javaClass.getDeclaredField("lastRemoteViews").apply { isAccessible = true }.get(info) as android.widget.RemoteViews
+        val actions = android.widget.RemoteViews::class.java.getDeclaredField("mActions").apply { isAccessible = true }.get(views) as List<*>
+        val click = actions.filterNotNull().first { a ->
+            a.javaClass.simpleName == "SetOnClickPendingIntent" &&
+                generateSequence<Class<*>>(a.javaClass) { it.superclass }.firstNotNullOf { c ->
+                    c.declaredFields.firstOrNull { it.name == "viewId" } }.apply { isAccessible = true }.getInt(a) == button
+        }
+        return click.javaClass.getDeclaredField("pendingIntent").apply { isAccessible = true }.get(click) as android.app.PendingIntent
+    }
 }

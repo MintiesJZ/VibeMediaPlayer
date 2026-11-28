@@ -144,9 +144,6 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
                 <action android:name="com.saicmotor.media.widget.start_activity"/>
-                <action android:name="com.saicmotor.media.widget.play_pause"/>
-                <action android:name="com.saicmotor.media.widget.previous"/>
-                <action android:name="com.saicmotor.media.widget.next"/>
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -159,9 +156,6 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
                 <action android:name="com.saicmotor.media.widget.start_activity"/>
-                <action android:name="com.saicmotor.media.widget.play_pause"/>
-                <action android:name="com.saicmotor.media.widget.previous"/>
-                <action android:name="com.saicmotor.media.widget.next"/>
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
