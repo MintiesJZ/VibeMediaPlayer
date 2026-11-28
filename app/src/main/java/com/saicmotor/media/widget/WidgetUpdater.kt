@@ -18,7 +18,19 @@ import com.saicmotor.media.ui.activity.MainActivity
  */
 object WidgetUpdater {
 
+    /** What was last shown, for a widget added since ([refresh]). */
+    private class Shown(val title: String, val artist: String, val isPlaying: Boolean)
+    @Volatile private var shown = Shown("", "", false)
+
+    /**
+     * A widget was added (or Android asks for them all again): shows it what
+     * the others show.  (It pushed "nothing playing", which blanked every
+     * widget until the song changed.)
+     */
+    fun refresh(context: Context) = shown.let { pushAll(context, it.title, it.artist, it.isPlaying) }
+
     fun pushAll(context: Context, title: String, artist: String, isPlaying: Boolean) {
+        shown = Shown(title, artist, isPlaying)
         // Widgets aren't available until the user storage unlocks (~25 s
         // after boot; the player starts before that), and Android throws
         // rather than ignoring the update.  They're cosmetic: never let them

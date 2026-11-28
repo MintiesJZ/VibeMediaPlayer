@@ -25,6 +25,6 @@ class MediaWidgetProvider_2x2 : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        WidgetUpdater.pushAll(context, "", "", false)
+        WidgetUpdater.refresh(context)
     }
 }

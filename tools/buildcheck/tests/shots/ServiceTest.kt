@@ -1621,6 +1621,24 @@ class ServiceTest {
         }
     }
 
+    /**
+     * Adding a widget while a song plays: it shows the song, and so do the
+     * others.  (A widget added made every widget blank: "nothing playing".)
+     */
+    @Test
+    fun aWidgetAddedShowsWhatsPlaying() {
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val widgets = shadowOf(manager)
+        val first = widgets.createWidget(com.saicmotor.media.widget.MediaWidgetProvider_2x1::class.java, com.saicmotor.media.R.layout.widget_2x1)
+        com.saicmotor.media.widget.WidgetUpdater.pushAll(app, "Song 1", "Artist", isPlaying = true)
+        val added = widgets.createWidget(com.saicmotor.media.widget.MediaWidgetProvider_2x2::class.java, com.saicmotor.media.R.layout.widget_2x2)
+        looper.idle()
+        for (widget in listOf(first, added)) {
+            val title = widgets.getViewFor(widget).findViewById<android.widget.TextView>(com.saicmotor.media.R.id.widget_title).text
+            assertEquals("widget $widget", "Song 1", title.toString())
+        }
+    }
+
     /** What pressing [button] on widget [id] sends (Robolectric doesn't click through RemoteViews). */
     private fun widgetButton(widgets: org.robolectric.shadows.ShadowAppWidgetManager, id: Int, button: Int): android.app.PendingIntent {
         val info = (org.robolectric.shadows.ShadowAppWidgetManager::class.java.getDeclaredField("widgetInfos")
