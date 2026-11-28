@@ -22,6 +22,7 @@ import com.saicmotor.media.subsonic.SubsonicException
 import com.saicmotor.media.ui.common.Navigator
 import com.saicmotor.media.update.Updater
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What to do when the car starts, the server login (set once, so it's near the end), and updates. */
@@ -177,12 +178,19 @@ class SettingsFragment : Fragment() {
         return "https://$url"
     }
 
+    /** The server being tried; a new try (saved again meanwhile) replaces it. */
+    private var connectionTest: Job? = null
+
     private fun testConnection(goHomeIfConnected: Boolean = false) {
         b.testing.visibility = View.VISIBLE
         b.statusIcon.visibility = View.GONE
         b.status.setTextColor(ContextCompat.getColor(requireContext(), R.color.ink_2))
         b.status.setText(R.string.settings_testing)
-        viewLifecycleOwner.lifecycleScope.launch {
+        // Saved again before the last try had an answer: that answer is
+        // about the server as it was (it used to say "Can't reach your
+        // server" over the new one's "Connected").
+        connectionTest?.cancel()
+        connectionTest = viewLifecycleOwner.lifecycleScope.launch {
             val result = try {
                 val info = Library.load { ping() }
                 val name = listOfNotNull(

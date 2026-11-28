@@ -391,10 +391,37 @@ class Shots {
         org.junit.Assert.assertEquals(Sample.artists.size, list.adapter!!.itemCount)
     }
 
+    /**
+     * Saved again while the last save's server was still being tried: what
+     * Settings says is how the new one went.  (The first try, giving up
+     * later, said "Can't reach your server" over "Connected".)
+     */
+    @Test fun settings_saved_again_while_connecting() {
+        nightMode(true)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        com.saicmotor.media.data.SubsonicSettings.save(ctx, com.saicmotor.media.data.SubsonicSettings.Config("https://music.example.com", "demo", "secret"))
+        val a = launch().apply { show(MainActivity.Destination.SETTINGS) }
+        settle()
+        val slow = Slow()
+        Library.io = slow
+        val url = a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.url)
+        val save = a.findViewById<android.view.View>(com.saicmotor.media.R.id.save)
+        url.setText("music.exampel.com"); save.performClick(); settle()     // a typo: never answers
+        url.setText("music.example.com"); save.performClick(); settle()
+        slow.answerLatest()                                                 // the right one answers
+        settle()
+        fake.failWith = SubsonicException(SubsonicException.Kind.NETWORK, "Couldn't reach the server")
+        slow.answer()                                                       // the typo gives up
+        settle()
+        val status = a.findViewById<android.widget.TextView>(com.saicmotor.media.R.id.status).text.toString()
+        org.junit.Assert.assertEquals("Connected to Navidrome 0.53.3", status)
+    }
+
     /** A library that answers only when told to. */
     private class Slow : kotlinx.coroutines.CoroutineDispatcher() {
         private val waiting = ArrayDeque<Runnable>()
         override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { waiting += block }
         fun answer() { while (waiting.isNotEmpty()) waiting.removeFirst().run() }
+        fun answerLatest() { waiting.removeLast().run() }
     }
 }
