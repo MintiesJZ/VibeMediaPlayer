@@ -366,4 +366,35 @@ class Shots {
         PlayerState.nowPlaying.value = PlayerState.nowPlaying.value!!.copy(mediaId = "sub:${last.id}", title = last.title)
         launch().apply { openAlbum("al21") }.snap("19_album_follows_playing_night")
     }
+    /**
+     * Switching Library to Artists on a slow connection: the albums go, and
+     * it shows it's loading.  (The page was blank until the artists came,
+     * with nothing to say they were on their way.)
+     */
+    @Test fun library_switching_night() {
+        nightMode(true); playing()
+        val a = launch().apply { show(MainActivity.Destination.LIBRARY) }
+        settle()
+        val list = a.findViewById<androidx.recyclerview.widget.RecyclerView>(com.saicmotor.media.R.id.list)
+        org.junit.Assert.assertTrue("albums shown", list.adapter!!.itemCount > 0)
+        val slow = Slow()
+        Library.io = slow
+        a.findViewById<android.view.View>(com.saicmotor.media.R.id.seg_artists).performClick()
+        settle()
+        org.junit.Assert.assertEquals("nothing left of Albums", 0, list.adapter!!.itemCount)
+        val state = a.findViewById<android.view.View>(com.saicmotor.media.R.id.state)
+        org.junit.Assert.assertEquals("loading", android.view.View.VISIBLE, state.visibility)
+        org.junit.Assert.assertEquals("the spinner", android.view.View.VISIBLE,
+            state.findViewById<android.view.View>(com.saicmotor.media.R.id.progress).visibility)
+        slow.answer()
+        settle()
+        org.junit.Assert.assertEquals(Sample.artists.size, list.adapter!!.itemCount)
+    }
+
+    /** A library that answers only when told to. */
+    private class Slow : kotlinx.coroutines.CoroutineDispatcher() {
+        private val waiting = ArrayDeque<Runnable>()
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { waiting += block }
+        fun answer() { while (waiting.isNotEmpty()) waiting.removeFirst().run() }
+    }
 }

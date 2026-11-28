@@ -40,7 +40,10 @@ class LibraryFragment : RowsPageFragment() {
         segment = seg
         lastSegment = seg
         highlight(requireView())
-        adapter.submitList(emptyList())
+        // Cleared now (an empty list is only compared with the old one on
+        // another thread, so the page wasn't empty yet when it went to show
+        // it's loading, and stayed blank meanwhile instead).
+        adapter.submitList(null)
         list.scrollToPosition(0)
         reload()
     }

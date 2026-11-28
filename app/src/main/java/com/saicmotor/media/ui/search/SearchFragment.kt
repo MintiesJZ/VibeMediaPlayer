@@ -72,7 +72,10 @@ class SearchFragment : RowsPageFragment() {
         if (q == query && adapter.itemCount > 0) return
         query = q
         lastQuery = q
-        adapter.submitList(emptyList())
+        // Cleared now (an empty list is only compared with the old one on
+        // another thread, so the page wasn't empty yet when it went to show
+        // it's loading, and stayed blank meanwhile instead).
+        adapter.submitList(null)
         reload()
     }
 
