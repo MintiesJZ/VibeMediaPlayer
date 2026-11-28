@@ -1562,6 +1562,17 @@ class ServiceTest {
         assertEquals(listOf(true, true), asks.map { answered.getBoolean(it) })
     }
 
+    /** The car's menus list genres as "1 album", "3 albums" (it was "1 albums"). */
+    @Test
+    fun genresSayHowManyAlbumsInWords() {
+        val s = service()
+        val genres = listOf(com.saicmotor.media.subsonic.SubsonicGenre("Jazz", 1, 9), com.saicmotor.media.subsonic.SubsonicGenre("Pop", 3, 30))
+        @Suppress("UNCHECKED_CAST")
+        val listed = MediaService::class.java.declaredMethods.first { it.name == "genreItems" }.apply { isAccessible = true }
+            .invoke(s, genres) as List<android.support.v4.media.MediaBrowserCompat.MediaItem>
+        assertEquals(listOf("1 album", "3 albums"), listed.map { it.description.subtitle.toString() })
+    }
+
     /** The launcher's browse services say which they are in the log (they said nothing: ": connected to the player"). */
     @Test
     fun theBrowseServicesNameThemselvesInTheLog() {

@@ -57,6 +57,7 @@ import com.saicmotor.media.mbs.BrowseAccess
 import com.saicmotor.media.subsonic.SubsonicAlbum
 import com.saicmotor.media.subsonic.SubsonicClient
 import com.saicmotor.media.subsonic.SubsonicException
+import com.saicmotor.media.subsonic.SubsonicGenre
 import com.saicmotor.media.subsonic.SubsonicSong
 import com.saicmotor.media.ui.activity.MainActivity
 import com.saicmotor.media.ui.common.coverCacheKey
@@ -2875,11 +2876,7 @@ class MediaService : MediaBrowserServiceCompat() {
                     parentId == NEWEST_ID    -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "newest", 100))
                     parentId == RECENT_ID    -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "recent", 100))
                     parentId == FREQUENT_ID  -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "frequent", 100))
-                    parentId == GENRES_ID    -> SubsonicClient.getGenres(cfg)
-                        .filter { it.albumCount > 0 }
-                        .sortedBy { it.name.lowercase() }
-                        .map { g -> browsable(genreNodeId(g.name), g.name, "${g.albumCount} albums") }
-                        .toMutableList()
+                    parentId == GENRES_ID    -> genreItems(SubsonicClient.getGenres(cfg))
                     parentId.startsWith(ALBUM_PREFIX) ->
                         songItems(cfg, SubsonicClient.getAlbum(cfg, parentId.removePrefix(ALBUM_PREFIX)).songs)
                     parentId.startsWith(ARTIST_SONGS_PREFIX) ->
@@ -2913,6 +2910,13 @@ class MediaService : MediaBrowserServiceCompat() {
             .flatMap { album ->
                 try { SubsonicClient.getAlbum(cfg, album.id).songs } catch (_: SubsonicException) { emptyList() }
             }
+
+    /** The genres with albums, A to Z, each with how many ("3 albums"). */
+    private fun genreItems(genres: List<SubsonicGenre>): MutableList<MediaBrowserCompat.MediaItem> =
+        genres.filter { it.albumCount > 0 }
+            .sortedBy { it.name.lowercase() }
+            .map { g -> browsable(genreNodeId(g.name), g.name, resources.getQuantityString(R.plurals.albums, g.albumCount, g.albumCount)) }
+            .toMutableList()
 
     private fun categoryItems(): MutableList<MediaBrowserCompat.MediaItem> =
         CATEGORIES.map { c ->
