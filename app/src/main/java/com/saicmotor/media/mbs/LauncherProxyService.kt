@@ -77,22 +77,29 @@ abstract class LauncherProxyService : MediaBrowserServiceCompat() {
         if (mediaBrowser.isConnected) forward(parentId, result) else pending += parentId to result
     }
 
+    /**
+     * Requests waiting for MediaService's answer, by list: one subscription
+     * for each list however many ask.  (A second subscription to a list
+     * replaces the first's callback, so of two requests for the same list
+     * at once (the launcher connects twice, milliseconds apart, as the car
+     * starts) the first was never answered.)
+     */
+    private val waiting = HashMap<String, MutableList<Result<MutableList<MediaBrowserCompat.MediaItem>>>>()
+
     /** Asks MediaService for [parentId]'s children and hands back the first answer. */
     private fun forward(parentId: String, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
+        waiting[parentId]?.let { it += result; return }
+        waiting[parentId] = mutableListOf(result)
         mediaBrowser.subscribe(parentId, object : MediaBrowserCompat.SubscriptionCallback() {
-            private var answered = false
-            override fun onChildrenLoaded(id: String, children: MutableList<MediaBrowserCompat.MediaItem>) {
-                if (answered) return
-                answered = true
-                result.sendResult(children)
-                mediaBrowser.unsubscribe(id, this)
-            }
-            override fun onError(id: String) {
-                if (answered) return
-                answered = true
-                result.sendResult(mutableListOf())
-                mediaBrowser.unsubscribe(id, this)
-            }
+            override fun onChildrenLoaded(id: String, children: MutableList<MediaBrowserCompat.MediaItem>) =
+                answer(id, children, this)
+            override fun onError(id: String) = answer(id, mutableListOf(), this)
         })
+    }
+
+    private fun answer(parentId: String, children: List<MediaBrowserCompat.MediaItem>,
+                       callback: MediaBrowserCompat.SubscriptionCallback) {
+        mediaBrowser.unsubscribe(parentId, callback)
+        waiting.remove(parentId)?.forEach { it.sendResult(children.toMutableList()) }
     }
 }

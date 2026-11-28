@@ -1530,6 +1530,38 @@ class ServiceTest {
         assertEquals("another app", null, forLauncher.onGetRoot("org.example.player", 10_123, null))
     }
 
+    /**
+     * Two requests for the same list at one of the launcher's browse
+     * services, before the first is answered (the launcher connects to the
+     * same one twice, milliseconds apart, as the car starts): both are
+     * answered.  A second subscription to the same list replaced the first's
+     * answer, which then never came.
+     */
+    @Test
+    fun theLaunchersBrowseServicesAnswerEveryRequest() {
+        val s = service()
+        shadowOf(app).setComponentNameAndServiceForBindService(
+            ComponentName(app, MediaService::class.java),
+            s.onBind(Intent(androidx.media.MediaBrowserServiceCompat.SERVICE_INTERFACE)))
+        shadowOf(app.packageManager).setPackagesForUid(android.os.Process.myUid(), app.packageName)
+        val proxy = Robolectric.buildService(com.saicmotor.media.mbs.Usb1MediaBrowserService::class.java).create().get()
+        settle()
+        val connected = com.saicmotor.media.mbs.LauncherProxyService::class.java.getDeclaredField("mediaBrowser")
+            .apply { isAccessible = true }.get(proxy) as android.support.v4.media.MediaBrowserCompat
+        assertTrue("connected to the player", connected.isConnected)
+
+        val makeResult = androidx.media.MediaBrowserServiceCompat.Result::class.java.getDeclaredConstructor(Any::class.java)
+            .apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val asks = (1..2).map { makeResult.newInstance("ask $it") as
+            androidx.media.MediaBrowserServiceCompat.Result<MutableList<android.support.v4.media.MediaBrowserCompat.MediaItem>> }
+        asks.forEach { proxy.onLoadChildren(MediaService.ONLINE_ROOT, it) }
+        settle()
+        val answered = androidx.media.MediaBrowserServiceCompat.Result::class.java.getDeclaredField("mSendResultCalled")
+            .apply { isAccessible = true }
+        assertEquals(listOf(true, true), asks.map { answered.getBoolean(it) })
+    }
+
     /** The launcher's browse services say which they are in the log (they said nothing: ": connected to the player"). */
     @Test
     fun theBrowseServicesNameThemselvesInTheLog() {
