@@ -18,7 +18,7 @@
             style="@style/Field"
             android:layout_height="88dp"
             android:paddingStart="84dp"
-            android:paddingEnd="96dp"
+            android:paddingEnd="184dp"
             android:hint="@string/search_hint"
             android:inputType="text"
             android:imeOptions="actionSearch|flagNoExtractUi"
@@ -37,9 +37,20 @@
             android:id="@+id/clear"
             style="@style/IconButton"
             android:layout_gravity="center_vertical|end"
+            android:layout_marginEnd="@dimen/icon_button"
             android:contentDescription="@string/clear"
             android:src="@drawable/ic_close"
             android:visibility="gone"/>
+
+        <ImageButton
+            android:id="@+id/mic"
+            style="@style/IconButton"
+            android:layout_gravity="center_vertical|end"
+            android:background="@drawable/mic_background"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/voice_search"
+            android:src="@drawable/ic_mic"
+            app:tint="@color/mic_tint"/>
     </FrameLayout>
 
     <FrameLayout

@@ -1,0 +1,61 @@
+// Voice search (CLAUDE.md, "Voice search"): whisper.cpp built for the head unit
+// (src/main/cpp), and Whisper's tiny English model in the APK's assets.
+// Applied by app/build.gradle and tools/buildcheck/app/build.gradle, so the
+// two builds can't drift apart.
+import java.security.MessageDigest
+
+def voiceDir    = buildscript.sourceFile.parentFile.canonicalFile    // app/
+def modelName   = 'ggml-tiny.en-q5_1.bin'
+// Pinned to a commit of the model repository, and checked against its SHA-256.
+def modelUrl    = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/' + modelName
+def modelSha256 = 'c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b'
+def modelAssets = layout.buildDirectory.dir('whisper-assets').get().asFile
+def modelFile   = new File(modelAssets, "whisper/$modelName")
+
+def sha256 = { File f ->
+    def digest = MessageDigest.getInstance('SHA-256')
+    f.withInputStream { i ->
+        byte[] buf = new byte[1 << 16]
+        for (int n; (n = i.read(buf)) > 0;) digest.update(buf, 0, n)
+    }
+    digest.digest().encodeHex().toString()
+}
+
+def whisperModel = tasks.register('whisperModel') {
+    description = 'Downloads Whisper\'s tiny English model for voice search.'
+    inputs.property 'sha256', modelSha256
+    outputs.file modelFile
+    doLast {
+        if (modelFile.exists() && sha256(modelFile) == modelSha256) return
+        modelFile.parentFile.mkdirs()
+        def part = new File(modelFile.path + '.part')
+        new URL(modelUrl).withInputStream { i -> part.withOutputStream { o -> o << i } }
+        def got = sha256(part)
+        if (got != modelSha256) {
+            part.delete()
+            throw new GradleException("Whisper model: SHA-256 is $got, expected $modelSha256")
+        }
+        modelFile.delete()
+        if (!part.renameTo(modelFile)) throw new GradleException("Whisper model: couldn't move it into place")
+    }
+}
+tasks.named('preBuild') { dependsOn whisperModel }
+
+android {
+    // The NDK and CMake the GitHub runner (ubuntu-24.04) already has.
+    ndkVersion '27.3.13750724'
+    defaultConfig {
+        // The head unit runs arm64, as do the other system-UID apps that carry
+        // native code: an app sharing their user ID must match them.
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    externalNativeBuild {
+        cmake {
+            path new File(voiceDir, 'src/main/cpp/CMakeLists.txt')
+            version '3.31.5'
+        }
+    }
+    sourceSets { main { assets.srcDir modelAssets } }
+    // Stored as it is, so the model is read in place rather than unpacked first.
+    androidResources { noCompress 'bin' }
+}

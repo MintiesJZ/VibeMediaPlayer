@@ -1,35 +1,52 @@
 package com.saicmotor.media.ui.search
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageButton
+import androidx.annotation.StringRes
 import androidx.lifecycle.lifecycleScope
 import com.saicmotor.media.R
 import com.saicmotor.media.data.Library
 import com.saicmotor.media.service.MediaService
 import com.saicmotor.media.ui.common.Row
 import com.saicmotor.media.ui.common.RowsPageFragment
+import com.saicmotor.media.voice.Clip
+import com.saicmotor.media.voice.Voice
+import com.saicmotor.media.voice.VoiceText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 
-/** Search as you type: artists, albums, then songs. */
+/** Search as you type, or by voice: artists, albums, then songs. */
 class SearchFragment : RowsPageFragment() {
 
     override val layoutId = R.layout.fragment_search
 
     private lateinit var input: EditText
+    private lateinit var mic: ImageButton
     private var query = lastQuery
     private var typing: Job? = null
+    private var listening: Job? = null
+    /** The mic was pressed again while listening: the speaker's done. */
+    private var doneSpeaking = false
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         input = view.findViewById(R.id.query)
+        mic = view.findViewById(R.id.mic)
         val clear = view.findViewById<View>(R.id.clear)
+        Voice.init(requireContext())
         input.setText(query)
         input.setSelection(query.length)
         clear.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
@@ -37,6 +54,9 @@ class SearchFragment : RowsPageFragment() {
             input.setText("")
             input.requestFocus()
             showKeyboard()
+        }
+        mic.setOnClickListener {
+            if (listening?.isActive == true) doneSpeaking = true else listen()
         }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -77,6 +97,95 @@ class SearchFragment : RowsPageFragment() {
         // it's loading, and stayed blank meanwhile instead).
         adapter.submitList(null)
         reload()
+    }
+
+    /**
+     * Voice search: the music pauses (the microphone would hear it), the car
+     * listens until you've finished speaking or press the mic again, the
+     * music carries on, and what you said is worked out and searched for.
+     * Whisper's model loads while you speak.
+     */
+    private fun listen() {
+        hideKeyboard()
+        // The last search goes, results and all, as the clear button does.
+        input.setText("")
+        typing?.cancel()
+        search("")
+        doneSpeaking = false
+        showVoice(VoiceUi.LISTENING)
+        val speech = Voice.speech
+        val music = Voice.music
+        val paused = music.isPlaying
+        if (paused) music.pause()
+        listening = viewLifecycleOwner.lifecycleScope.launch {
+            val ready = async {
+                try { speech.prepare(); null } catch (e: CancellationException) { throw e } catch (e: Exception) { e }
+            }
+            val hint = async { Voice.hint() }
+            val clip = try {
+                Voice.microphone.listen { doneSpeaking }
+            } finally {
+                if (paused) music.play()
+            }
+            if (clip !is Clip.Heard) {
+                ready.cancel()
+                hint.cancel()
+            }
+            when (clip) {
+                Clip.Unavailable -> {
+                    Log.i(TAG, "Voice search — the microphone wasn't available")
+                    showVoice(VoiceUi.IDLE, R.string.voice_no_mic)
+                }
+                Clip.NothingHeard -> {
+                    Log.i(TAG, "Voice search — nothing heard")
+                    showVoice(VoiceUi.IDLE, R.string.voice_nothing)
+                }
+                is Clip.Heard -> {
+                    showVoice(VoiceUi.WORKING)
+                    val started = SystemClock.elapsedRealtime()
+                    val failed = ready.await()
+                    val heard = if (failed != null) null else try {
+                        speech.transcribe(clip.samples, withTimeoutOrNull(HINT_WAIT_MS) { hint.await() }.orEmpty())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null.also { Log.w(TAG, "Voice search — Whisper failed: ${e.javaClass.simpleName}") }
+                    }
+                    hint.cancel()
+                    if (failed != null) Log.w(TAG, "Voice search — Whisper didn't load: ${failed.javaClass.simpleName}")
+                    // How long it took, never what was said (song titles stay out of the log).
+                    Log.i(TAG, String.format(Locale.US, "Voice search — %.1f s of speech, worked out in %.1f s",
+                        clip.samples.size / 16_000.0, (SystemClock.elapsedRealtime() - started) / 1000.0))
+                    val q = heard?.let(VoiceText::search).orEmpty()
+                    when {
+                        heard == null -> showVoice(VoiceUi.IDLE, R.string.voice_failed)
+                        q.isEmpty()   -> showVoice(VoiceUi.IDLE, R.string.voice_nothing)
+                        else -> {
+                            showVoice(VoiceUi.IDLE)
+                            input.setText(q)
+                            input.setSelection(q.length)
+                            typing?.cancel()
+                            search(q)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private enum class VoiceUi { IDLE, LISTENING, WORKING }
+
+    /** The mic button and the box's hint, for voice search's [ui]; [message] says why it stopped. */
+    private fun showVoice(ui: VoiceUi, @StringRes message: Int = 0) {
+        mic.isActivated = ui == VoiceUi.LISTENING
+        mic.isEnabled = ui != VoiceUi.WORKING
+        mic.contentDescription = getString(if (ui == VoiceUi.LISTENING) R.string.voice_stop else R.string.voice_search)
+        input.hint = getString(when {
+            ui == VoiceUi.LISTENING -> R.string.voice_listening
+            ui == VoiceUi.WORKING   -> R.string.voice_working
+            message != 0            -> message
+            else                    -> R.string.search_hint
+        })
     }
 
     override suspend fun load(): List<Row> {
@@ -125,11 +234,24 @@ class SearchFragment : RowsPageFragment() {
     override fun onStop() {
         super.onStop()
         hideKeyboard()
+        // The microphone isn't left open behind another screen.
+        if (listening?.isActive == true) {
+            listening?.cancel()
+            showVoice(VoiceUi.IDLE)
+        }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        Voice.speech.release()
     }
 
     companion object {
+        private const val TAG = "CarMedia.Voice"
         private const val TYPING_PAUSE_MS = 450L
-        /** Keep the last search when coming back to the tab. */
-        private var lastQuery = ""
+        /** How long what was said waits for the library's names to hint with. */
+        private const val HINT_WAIT_MS = 1_500L
+        /** Keep the last search when coming back to the tab (each test starts without one). */
+        internal var lastQuery = ""
     }
 }

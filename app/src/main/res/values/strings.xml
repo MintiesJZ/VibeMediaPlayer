@@ -55,6 +55,14 @@
     <string name="search_albums">Albums</string>
     <string name="search_songs">Songs</string>
     <string name="clear">Clear</string>
+    <!-- Voice search -->
+    <string name="voice_search">Search by voice</string>
+    <string name="voice_stop">Done speaking</string>
+    <string name="voice_listening">Listening…</string>
+    <string name="voice_working">Working out what you said…</string>
+    <string name="voice_nothing">Didn\'t catch that. Tap the mic to try again.</string>
+    <string name="voice_no_mic">The microphone\'s busy. Try again in a moment.</string>
+    <string name="voice_failed">Voice search isn\'t working. Type your search instead.</string>
 
     <!-- Queue -->
     <string name="queue_empty">Nothing queued. Start an album or a playlist, or shuffle everything.</string>

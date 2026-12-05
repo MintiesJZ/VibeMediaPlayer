@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mic button: an amber circle while it's listening, as the play button is.
+     (Its ripple is the button's foreground: a drawable loaded from here can't
+     name a theme attribute; it isn't given the theme.) -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true">
+        <inset android:inset="10dp">
+            <shape android:shape="oval">
+                <solid android:color="@color/accent"/>
+            </shape>
+        </inset>
+    </item>
+    <item android:drawable="@android:color/transparent"/>
+</selector>

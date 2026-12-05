@@ -29,6 +29,8 @@ import com.saicmotor.media.ui.common.NowPlaying
 import com.saicmotor.media.ui.common.PlayerState
 import com.saicmotor.media.ui.common.QueueEntry
 import com.saicmotor.media.ui.common.Transport
+import com.saicmotor.media.voice.Clip
+import com.saicmotor.media.voice.Voice
 import kotlinx.coroutines.Dispatchers
 import org.junit.Before
 import org.junit.Test
@@ -182,6 +184,11 @@ class Shots {
         PlayerState.nowPlaying.value = null
         PlayerState.transport.value = Transport()
         PlayerState.queue.value = emptyList()
+        com.saicmotor.media.ui.search.SearchFragment.lastQuery = ""
+        // No real microphone or Whisper here.
+        Voice.microphone = FakeMicrophone()
+        Voice.music = FakeMusic(on = false)
+        Voice.speech = FakeSpeech("")
     }
 
     private fun nightMode(night: Boolean) {
@@ -323,6 +330,107 @@ class Shots {
             settle()
         }.snap("10_search_night")
     }
+    /**
+     * Voice search: the mic lit amber while it listens, with the music paused
+     * meanwhile; then what was said is searched for (without the "play"), and
+     * the music carries on.
+     */
+    @Test fun search_by_voice_night() {
+        nightMode(true); playing()
+        val mic = FakeMicrophone()
+        val music = FakeMusic(on = true)
+        val speech = FakeSpeech("Play Harbour Lights.")
+        Voice.microphone = mic; Voice.music = music; Voice.speech = speech
+        val a = launch().apply { show(MainActivity.Destination.SEARCH) }
+        settle()
+        val box = a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.query)
+        val button = a.findViewById<android.view.View>(com.saicmotor.media.R.id.mic)
+        button.performClick()
+        settle()
+        org.junit.Assert.assertTrue("listening", mic.listening && button.isActivated)
+        org.junit.Assert.assertEquals("Listening…", box.hint.toString())
+        org.junit.Assert.assertEquals("music paused while listening", listOf("pause"), music.calls)
+        a.snap("26_search_listening_night")
+        mic.hears(FloatArray(16_000))
+        settle()
+        org.junit.Assert.assertEquals("music on again", listOf("pause", "play"), music.calls)
+        org.junit.Assert.assertEquals("Harbour Lights", box.text.toString())
+        org.junit.Assert.assertFalse(button.isActivated)
+        org.junit.Assert.assertEquals(a.getString(com.saicmotor.media.R.string.search_hint), box.hint.toString())
+        org.junit.Assert.assertTrue("hinted with the most played artist first",
+            speech.hint.startsWith(fake.albumList("frequent", 40)[0].artist!!))
+        val list = a.findViewById<androidx.recyclerview.widget.RecyclerView>(com.saicmotor.media.R.id.list)
+        org.junit.Assert.assertTrue("searched", list.adapter!!.itemCount > 0)
+        a.snap("27_search_by_voice_night")
+    }
+
+    /**
+     * Nothing said: it says so, and the music it didn't pause is left alone.
+     * The search typed before goes, results and all (they stayed under the
+     * emptied box).
+     */
+    @Test fun search_by_voice_nothing_heard_day() {
+        nightMode(false)
+        val mic = FakeMicrophone()
+        val music = FakeMusic(on = false)
+        Voice.microphone = mic; Voice.music = music; Voice.speech = FakeSpeech("")
+        val a = launch().apply { show(MainActivity.Destination.SEARCH) }
+        settle()
+        val box = a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.query)
+        val list = a.findViewById<androidx.recyclerview.widget.RecyclerView>(com.saicmotor.media.R.id.list)
+        box.setText("light")
+        settle()
+        org.junit.Assert.assertTrue("typed search shown", list.adapter!!.itemCount > 0)
+        a.findViewById<android.view.View>(com.saicmotor.media.R.id.mic).performClick()
+        settle()
+        org.junit.Assert.assertEquals("typed search gone", 0, list.adapter!!.itemCount)
+        mic.answer(Clip.NothingHeard)
+        settle()
+        org.junit.Assert.assertEquals("", box.text.toString())
+        org.junit.Assert.assertEquals(0, list.adapter!!.itemCount)
+        org.junit.Assert.assertEquals(a.getString(com.saicmotor.media.R.string.voice_nothing), box.hint.toString())
+        org.junit.Assert.assertEquals(emptyList<String>(), music.calls)
+        a.snap("28_search_voice_nothing_day")
+    }
+
+    /**
+     * Pressing the mic again: done speaking.  Whisper making "Thank you." of
+     * it (what it hears in a quiet clip) is nothing heard, not a search.
+     */
+    @Test fun search_by_voice_stopped_by_hand() {
+        nightMode(true)
+        val mic = FakeMicrophone(untilStopped = true)
+        Voice.microphone = mic; Voice.music = FakeMusic(on = false); Voice.speech = FakeSpeech("Thank you.")
+        val a = launch().apply { show(MainActivity.Destination.SEARCH) }
+        settle()
+        val button = a.findViewById<android.view.View>(com.saicmotor.media.R.id.mic)
+        button.performClick()
+        settle()
+        org.junit.Assert.assertTrue("still listening", mic.listening)
+        button.performClick()
+        settle()
+        org.junit.Assert.assertFalse("stopped", mic.listening)
+        val box = a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.query)
+        org.junit.Assert.assertEquals("", box.text.toString())
+        org.junit.Assert.assertEquals(a.getString(com.saicmotor.media.R.string.voice_nothing), box.hint.toString())
+    }
+
+    /** Whisper not loading says voice search isn't working; typing still does. */
+    @Test fun search_by_voice_when_whisper_fails() {
+        nightMode(true)
+        val mic = FakeMicrophone()
+        Voice.microphone = mic; Voice.music = FakeMusic(on = false); Voice.speech = FakeSpeech("Kestrel", failToLoad = true)
+        val a = launch().apply { show(MainActivity.Destination.SEARCH) }
+        settle()
+        a.findViewById<android.view.View>(com.saicmotor.media.R.id.mic).performClick()
+        settle()
+        mic.hears(FloatArray(16_000))
+        settle()
+        val box = a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.query)
+        org.junit.Assert.assertEquals(a.getString(com.saicmotor.media.R.string.voice_failed), box.hint.toString())
+        org.junit.Assert.assertTrue("the mic can be pressed again", a.findViewById<android.view.View>(com.saicmotor.media.R.id.mic).isEnabled)
+    }
+
     /** The start of a song: the whole progress ball shows at the far left. */
     @Test fun song_start_night() {
         nightMode(true); playing()

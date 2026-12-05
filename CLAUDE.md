@@ -67,13 +67,14 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(60 service tests, 32 streaming tests, 3 for `LiveDownload`, 23 screenshot tests →
-`tools/buildcheck/app/build/shots`, 8 against a real Navidrome, skipped
+(60 service tests, 32 streaming tests, 3 for `LiveDownload`, 27 screenshot tests →
+`tools/buildcheck/app/build/shots`, 9 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
 unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
 launcher, 7 of them with SmartTube too, skipped unless their APKs are
 given: `tools/firmware/README.md`).
-Needs JDK 17, Gradle 8.x, Android SDK platform 34 + build-tools 34
-(`local.properties` with `sdk.dir=...`).
+Needs JDK 17, Gradle 8.x, Android SDK platform 34 + build-tools 34, NDK
+27.3.13750724 and CMake 3.31.5 (`local.properties` with `sdk.dir=...`).  The
+first build downloads whisper.cpp and Whisper's model ("Voice search").
 
 ```
 cd tools/buildcheck
@@ -138,6 +139,33 @@ The widgets' buttons go straight to MediaService, as the notification's do
 (up to 1.0.22 they were a broadcast, which both the 2x1 and the 2x2
 widget's receivers heard: play / pause twice, next two songs), and a widget
 added is shown what the others show (`WidgetUpdater.refresh`).
+
+## Voice search
+
+- The head unit has no speech recogniser (nothing answers
+  `RecognizerIntent`), so the app carries its own: whisper.cpp with
+  Whisper's tiny.en model (q5_1, ~31 MB, in the APK's assets uncompressed,
+  read straight from them).  Both are pinned by version and SHA-256 in
+  `app/voice.gradle` (the model, downloaded at build time into
+  `build/whisper-assets`, never committed) and `app/src/main/cpp/CMakeLists.txt`
+  (whisper.cpp).  `voice.gradle` is shared by both builds.
+- Native code is built for **arm64-v8a only**: the app shares the system UID
+  with apps that carry arm64 libraries, and a shared UID runs one ABI.  NDK
+  27.3.13750724 and CMake 3.31.5 are the ones on GitHub's ubuntu-24.04
+  runner.
+- The microphone is the car's "Built-In Mic" (`AudioSource.MIC`, 16 kHz
+  mono).  RECORD_AUDIO is granted to a system-UID app without asking.
+- The mic button: the music pauses while it listens (the mic would hear it)
+  and carries on afterwards; listening ends after 0.9 s of quiet following
+  speech, 6 s with none, 10 s at most, or the mic pressed again
+  (`EndPointer`).  Whisper's model loads while you speak; it's told the
+  library's most played and newest artists and albums as a hint
+  (`Voice.hint`), and what it heard is tidied into the search
+  (`VoiceText.search`: noises, "play …", and what Whisper "hears" in
+  silence, "Thank you." and the like).
+- The log says how long it took, never what was said (tag `CarMedia.Voice`).
+- `Voice.microphone`, `Voice.speech` and `Voice.music` are swapped for fakes
+  in the tests; Whisper itself only runs in the car.
 
 ## How the car talks to the app (learned from the firmware)
 

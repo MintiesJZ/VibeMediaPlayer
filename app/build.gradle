@@ -73,3 +73,6 @@ dependencies {
     // Image loading
     implementation "io.coil-kt:coil:2.6.0"
 }
+
+// Voice search: whisper.cpp and its model (shared with tools/buildcheck).
+apply from: 'voice.gradle'

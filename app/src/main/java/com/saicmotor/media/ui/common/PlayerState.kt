@@ -113,6 +113,8 @@ object Playback {
     fun playPause() {
         if (PlayerState.transport.value.isPlaying) controls?.pause() else controls?.play()
     }
+    fun play()             { controls?.play() }
+    fun pause()            { controls?.pause() }
     fun next()             { controls?.skipToNext() }
     fun previous()         { controls?.skipToPrevious() }
     fun seekTo(ms: Long)   { controls?.seekTo(ms) }

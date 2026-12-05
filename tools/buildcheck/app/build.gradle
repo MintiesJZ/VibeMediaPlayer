@@ -73,6 +73,9 @@ dependencies {
     testImplementation "io.github.takahirom.roborazzi:roborazzi:1.8.0"
 }
 
+// Voice search: whisper.cpp and its model, as app/build.gradle has them.
+apply from: new File(SRC, '../../voice.gradle')
+
 configurations { dex2jar }
 dependencies { dex2jar "de.femtopedia.dex2jar:dex-tools:2.4.38" }
 tasks.register('launcherJar', JavaExec) {
