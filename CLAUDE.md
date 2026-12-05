@@ -158,12 +158,25 @@ added is shown what the others show (`WidgetUpdater.refresh`).
 - The mic button: the music pauses while it listens (the mic would hear it)
   and carries on afterwards; listening ends after 0.9 s of quiet following
   speech, 6 s with none, 10 s at most, or the mic pressed again
-  (`EndPointer`).  Whisper's model loads while you speak; it's told the
-  library's most played and newest artists and albums as a hint
+  (`EndPointer`).  Only a clip with speech in it goes to Whisper, however
+  it ended: given one with no words, it makes some up (1.0.24-pre1, the mic
+  pressed on and off: "WTF").  Whisper's model loads while you speak; it's
+  told the library's most played and newest artists and albums as a hint
   (`Voice.hint`), and what it heard is tidied into the search
   (`VoiceText.search`: noises, "play …", and what Whisper "hears" in
   silence, "Thank you." and the like).
-- The log says how long it took, never what was said (tag `CarMedia.Voice`).
+- Speed (timed on the head unit with whisper.cpp's own whisper-cli, a 3.5 s
+  clip): Whisper's encoder works on 30 s of sound however short the clip, so
+  it's told the clip's length (`audio_context` in `voice.c`, 384 frames =
+  7.7 s at least: below that it sometimes went on making words up): 5.8 s
+  of encoding → 1.1 s.  No retries "warmer" when it doesn't like what it
+  heard (`temperature_inc` 0): with the shorter context it did, 3.5–8 s
+  more.  2 threads: the head unit's two Cortex-A72s; the four A35s only
+  hold them up (2 threads encode about as fast as 6, and write the words
+  faster).  In all 8.1 s → 3.2 s; 1.0.24-pre1 took 7.1 s on a 3.2 s search.
+- The log says how long it took, never what was said (tag `CarMedia.Voice`):
+  the model loading, the wait for it and for the library's names, Whisper
+  itself (threads, frames), and in all.
 - `Voice.microphone`, `Voice.speech` and `Voice.music` are swapped for fakes
   in the tests; Whisper itself only runs in the car.
 

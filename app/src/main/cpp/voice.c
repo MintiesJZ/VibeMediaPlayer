@@ -7,9 +7,22 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
+#include <android/log.h>
 #include "whisper.h"
+
+// Whisper's encoder works on 30 s of sound (1500 frames, 50 a second) however
+// short the clip.  Told how much there is, with some to spare, it does a
+// fraction of the work, and hears the same in a short clip.  Below 384 frames
+// (7.7 s) it sometimes went on making words up instead.
+static int audio_context(jsize samples) {
+    int frames = (int) ((int64_t) samples * 50 / WHISPER_SAMPLE_RATE) + 64;
+    frames = (frames + 63) / 64 * 64;
+    if (frames < 384) frames = 384;
+    return frames >= 1500 ? 0 : frames;
+}
 
 JNIEXPORT jlong JNICALL
 Java_com_saicmotor_media_voice_WhisperJni_load(JNIEnv *env, jclass cls, jobject assets, jstring path) {
@@ -47,6 +60,10 @@ Java_com_saicmotor_media_voice_WhisperJni_transcribe(JNIEnv *env, jclass cls, jl
     params.single_segment   = true;
     params.no_timestamps    = true;
     params.max_tokens       = 48;
+    // One go: no trying again "warmer" when it doesn't like what it heard.
+    // Each try is the whole of the words again, seconds on the head unit, and
+    // a search of a few words gains nothing from it.
+    params.temperature_inc  = 0.0f;
     params.suppress_blank   = true;
     params.suppress_nst     = true;
     params.print_progress   = false;
@@ -58,10 +75,18 @@ Java_com_saicmotor_media_voice_WhisperJni_transcribe(JNIEnv *env, jclass cls, jl
     params.initial_prompt = (prompt != NULL && prompt[0] != '\0') ? prompt : NULL;
 
     jsize count = (*env)->GetArrayLength(env, samples);
+    params.audio_ctx = audio_context(count);
     jfloat *pcm = (*env)->GetFloatArrayElements(env, samples, NULL);
+    struct timespec start, end;
+    clock_gettime(CLOCK_MONOTONIC, &start);
     int failed = whisper_full(ctx, params, pcm, count);
+    clock_gettime(CLOCK_MONOTONIC, &end);
     (*env)->ReleaseFloatArrayElements(env, samples, pcm, JNI_ABORT);
     if (prompt != NULL) (*env)->ReleaseStringUTFChars(env, hint, prompt);
+    // How long, never what was heard (song titles stay out of the log).
+    __android_log_print(ANDROID_LOG_INFO, "CarMedia.Voice", "Voice search — Whisper took %.1f s (%d threads, %d frames)",
+                        (double) (end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) / 1e9,
+                        threads, params.audio_ctx > 0 ? params.audio_ctx : 1500);
     if (failed) return NULL;
 
     size_t length = 0;

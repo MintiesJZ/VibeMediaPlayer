@@ -1,16 +1,21 @@
 package shots
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.saicmotor.media.voice.CarMicrophone
+import com.saicmotor.media.voice.Clip
 import com.saicmotor.media.voice.EndPointer
 import com.saicmotor.media.voice.EndPointer.Verdict
 import com.saicmotor.media.voice.VoiceText
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowAudioRecord
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -96,6 +101,47 @@ class VoiceTest {
         (0 until 33).forEach { ends.next(sound(6000.0 * (1 - it / 33.0) + 50)) }
         ends.feed(50.0, 30)
         assertFalse(ends.heardSpeech)
+    }
+
+    // The car's microphone code itself, fed sound through Robolectric's AudioRecord
+
+    /** Plays [rmsAt] (by 30 ms frame) into the microphone; [frames] counts what it's read. */
+    private fun microphoneHears(rmsAt: (frame: Int) -> Double): () -> Int {
+        var read = 0
+        val source = object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(audioData: ShortArray, offsetInShorts: Int, sizeInShorts: Int, isBlocking: Boolean): Int {
+                val s = sound(rmsAt(read++))
+                val n = minOf(sizeInShorts, s.size)
+                System.arraycopy(s, 0, audioData, offsetInShorts, n)
+                return n
+            }
+        }
+        ShadowAudioRecord.setSourceProvider { source }
+        return { read }
+    }
+
+    /** The mic on and off with nothing said: nothing heard, not Whisper's guess at silence ("WTF"). */
+    @Test
+    fun theMicOnAndOffWithNothingSaidIsNothing() = runBlocking {
+        try {
+            val frames = microphoneHears { 50.0 }
+            assertSame(Clip.NothingHeard, CarMicrophone().listen { frames() >= 33 })
+        } finally {
+            ShadowAudioRecord.clearSource()
+        }
+    }
+
+    /** Words, then the mic pressed before the pause after them: what was said is heard. */
+    @Test
+    fun speechStoppedByHandIsHeard() = runBlocking {
+        try {
+            val frames = microphoneHears { if (it in 5 until 25) 3000.0 else 50.0 }
+            val clip = CarMicrophone().listen { frames() >= 30 }
+            assertTrue(clip is Clip.Heard)
+            assertEquals(30 * EndPointer.FRAME, (clip as Clip.Heard).samples.size)
+        } finally {
+            ShadowAudioRecord.clearSource()
+        }
     }
 
     /** Words with gaps between them carry on until ten seconds, then stop. */

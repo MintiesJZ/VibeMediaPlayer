@@ -57,10 +57,10 @@ class CarMicrophone : Microphone {
                 size += n
                 verdict = ends.next(frame, n)
             }
-            // Stopped by hand: whatever's there, if it's long enough to hold a word.
-            val stoppedEarly = verdict == EndPointer.Verdict.LISTENING && size >= RATE / 2
-            if (verdict != EndPointer.Verdict.NOTHING_HEARD && (ends.heardSpeech || stoppedEarly))
-                Clip.Heard(FloatArray(size) { pcm[it] / 32768f })
+            // Only speech goes to Whisper, stopped by hand or not: given a clip
+            // with no words in it, it makes some up (the mic on and off in the
+            // car: "WTF").
+            if (ends.heardSpeech) Clip.Heard(FloatArray(size) { pcm[it] / 32768f })
             else Clip.NothingHeard
         } finally {
             try { recorder.stop() } catch (_: IllegalStateException) {}

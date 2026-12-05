@@ -2,8 +2,11 @@ package com.saicmotor.media.voice
 
 import android.content.Context
 import android.content.res.AssetManager
+import android.os.SystemClock
+import android.util.Log
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /** whisper.cpp, through app/src/main/cpp/voice.c. */
@@ -46,13 +49,21 @@ class WhisperSpeech(context: Context) : SpeechToText {
 
     private fun load() {
         if (handle != 0L) return
+        val started = SystemClock.elapsedRealtime()
         handle = WhisperJni.load(assets, MODEL)
         check(handle != 0L) { "the model didn't load" }
+        Log.i(TAG, String.format(Locale.US, "Voice search — Whisper's model loaded in %.1f s",
+            (SystemClock.elapsedRealtime() - started) / 1000.0))
     }
 
     companion object {
         const val MODEL = "whisper/ggml-tiny.en-q5_1.bin"
-        /** The head unit has two fast cores and four slow ones. */
-        private val THREADS = minOf(4, Runtime.getRuntime().availableProcessors())
+        private const val TAG = "CarMedia.Voice"
+        /**
+         * The head unit has two fast cores (Cortex-A72) and four slow ones
+         * (A35).  Timed on it: 2 threads encode a clip about as fast as 6, and
+         * write the words faster; the slow cores only hold the fast ones up.
+         */
+        private val THREADS = minOf(2, Runtime.getRuntime().availableProcessors())
     }
 }

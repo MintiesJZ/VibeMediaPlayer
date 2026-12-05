@@ -144,8 +144,13 @@ class SearchFragment : RowsPageFragment() {
                     showVoice(VoiceUi.WORKING)
                     val started = SystemClock.elapsedRealtime()
                     val failed = ready.await()
+                    val modelReady = SystemClock.elapsedRealtime()
+                    val names = if (failed != null) "" else withTimeoutOrNull(HINT_WAIT_MS) { hint.await() }.orEmpty()
+                    if (failed == null) Log.i(TAG, String.format(Locale.US,
+                        "Voice search — waited %.1f s for the model, %.1f s for the library's names",
+                        (modelReady - started) / 1000.0, (SystemClock.elapsedRealtime() - modelReady) / 1000.0))
                     val heard = if (failed != null) null else try {
-                        speech.transcribe(clip.samples, withTimeoutOrNull(HINT_WAIT_MS) { hint.await() }.orEmpty())
+                        speech.transcribe(clip.samples, names)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
