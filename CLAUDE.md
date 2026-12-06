@@ -144,11 +144,17 @@ added is shown what the others show (`WidgetUpdater.refresh`).
 
 - The head unit has no speech recogniser (nothing answers
   `RecognizerIntent`), so the app carries its own: whisper.cpp with
-  Whisper's tiny.en model (q5_1, ~31 MB, in the APK's assets uncompressed,
+  Whisper's base.en model (q5_1, ~60 MB, in the APK's assets uncompressed,
   read straight from them).  Both are pinned by version and SHA-256 in
   `app/voice.gradle` (the model, downloaded at build time into
   `build/whisper-assets`, never committed) and `app/src/main/cpp/CMakeLists.txt`
   (whisper.cpp).  `voice.gradle` is shared by both builds.
+- Up to 1.0.24-pre7 it was the tiny.en model (~31 MB): in the car it heard
+  "Slipknot" as "Slip not", "Slipk Noth", "Slipkk", "Slick Knot", and it
+  said most names twice.  On spoken clips on the PC (app's settings) base
+  said nothing twice, got names tiny didn't ("Marilyn Manson", "Gorillaz"),
+  and took ~1.7× as long, writing half as many tokens.  The speed notes
+  below were timed with tiny.
 - Native code is built for **arm64-v8a only**: the app shares the system UID
   with apps that carry arm64 libraries, and a shared UID runs one ABI.  NDK
   27.3.13750724 and CMake 3.31.5 are the ones on GitHub's ubuntu-24.04

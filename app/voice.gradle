@@ -1,14 +1,14 @@
 // Voice search (CLAUDE.md, "Voice search"): whisper.cpp built for the head unit
-// (src/main/cpp), and Whisper's tiny English model in the APK's assets.
+// (src/main/cpp), and Whisper's base English model in the APK's assets.
 // Applied by app/build.gradle and tools/buildcheck/app/build.gradle, so the
 // two builds can't drift apart.
 import java.security.MessageDigest
 
 def voiceDir    = buildscript.sourceFile.parentFile.canonicalFile    // app/
-def modelName   = 'ggml-tiny.en-q5_1.bin'
+def modelName   = 'ggml-base.en-q5_1.bin'
 // Pinned to a commit of the model repository, and checked against its SHA-256.
 def modelUrl    = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/' + modelName
-def modelSha256 = 'c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b'
+def modelSha256 = '4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f'
 def modelAssets = layout.buildDirectory.dir('whisper-assets').get().asFile
 def modelFile   = new File(modelAssets, "whisper/$modelName")
 
@@ -22,10 +22,12 @@ def sha256 = { File f ->
 }
 
 def whisperModel = tasks.register('whisperModel') {
-    description = 'Downloads Whisper\'s tiny English model for voice search.'
+    description = 'Downloads Whisper\'s base English model for voice search.'
     inputs.property 'sha256', modelSha256
     outputs.file modelFile
     doLast {
+        // A model used before (up to 1.0.24-pre7, tiny) would be packed in too.
+        modelFile.parentFile.listFiles()?.each { if (it.name != modelFile.name) it.delete() }
         if (modelFile.exists() && sha256(modelFile) == modelSha256) return
         modelFile.parentFile.mkdirs()
         def part = new File(modelFile.path + '.part')

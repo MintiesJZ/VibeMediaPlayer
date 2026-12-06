@@ -19,7 +19,7 @@ internal object WhisperJni {
 }
 
 /**
- * Whisper in the app: its tiny English model, from the APK's assets, loaded
+ * Whisper in the app: its base English model, from the APK's assets, loaded
  * as listening starts and let go of when Search is left.  Its work runs on a
  * thread of its own, one job at a time, so the screen never waits for it.
  */
@@ -57,7 +57,7 @@ class WhisperSpeech(context: Context) : SpeechToText {
     }
 
     companion object {
-        const val MODEL = "whisper/ggml-tiny.en-q5_1.bin"
+        const val MODEL = "whisper/ggml-base.en-q5_1.bin"
         private const val TAG = "CarMedia.Voice"
         /**
          * The head unit has two fast cores (Cortex-A72) and four slow ones

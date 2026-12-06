@@ -23,7 +23,7 @@ Other models, regions or firmware versions may not work.
 
 To uninstall, remove the app update.
 
-Voice search uses [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and OpenAI's [Whisper](https://github.com/openai/whisper) tiny.en model, both under the MIT licence.
+Voice search uses [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and OpenAI's [Whisper](https://github.com/openai/whisper) base.en model, both under the MIT licence.
 
 ![Home, night skin](docs/screenshots/home-night.png)
 ![Album page, day skin](docs/screenshots/album-day.png)
