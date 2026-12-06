@@ -40,6 +40,15 @@ class VoiceTest {
         assertEquals("a word on its own isn't taken for \"play\"", "Play", VoiceText.search("Play."))
     }
 
+    /** 1.0.24-pre3 in the car: "Play, Marilyn Manson" searched for as it was, and nothing found. */
+    @Test
+    fun aStopAfterPlayIsntPartOfTheSearch() {
+        assertEquals("Kestrel Lights", VoiceText.search(" Play, Kestrel Lights."))
+        assertEquals("Kestrel Lights", VoiceText.search("Play. Kestrel Lights."))
+        assertEquals("Night Freight", VoiceText.search("Please, play: Night Freight"))
+        assertEquals("Kestrel Lights", VoiceText.search("Play, Kestrel Lights, Play, Kestrel Lights,"))
+    }
+
     /** 1.0.24-pre2 in the car: "Bullet for My Valentine, Bullet for My Valentine, …" in the box. */
     @Test
     fun whatWhisperSaysAgainIsSearchedForOnce() {

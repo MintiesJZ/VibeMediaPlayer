@@ -62,9 +62,12 @@ object VoiceText {
     /** Whisper reads up to 224 tokens of prompt; names run 3 to 4 characters a token. */
     const val MAX_HINT = 600
 
-    /** Said before what's wanted ("play Harbour Lights"): not part of the search. */
+    /**
+     * Said before what's wanted ("play Harbour Lights"): not part of the search.
+     * Whisper may put a stop after it ("Play, Marilyn Manson", 1.0.24-pre3).
+     */
     private val lead = Regex(
-        """^(?:(?:please|can you|could you)\s+)?(?:play|search for|search|find|look up|put on|show me)\s+""",
+        """^(?:(?:please|can you|could you)[,.:;!]?\s+)?(?:play|search for|search|find|look up|put on|show me)[,.:;!]?\s+""",
         RegexOption.IGNORE_CASE)
     /** What Whisper writes for sounds rather than words: [BLANK_AUDIO], (music), *coughs*. */
     private val noises = Regex("""\[[^\]]*]|\([^)]*\)|\*[^*]*\*""")
