@@ -97,7 +97,7 @@ object Voice {
      */
     private const val OWN_TITLES = 3
 
-    private suspend fun closest(said: String, names: List<String>, oneIn: Int = 5) =
+    private suspend fun closest(said: String, names: List<String>, oneIn: Int = 4) =
         withContext(Library.io) { VoiceText.closest(said, names, oneIn) }
 
     /**
@@ -230,12 +230,12 @@ object VoiceText {
 
     /**
      * The one of [names] that [heard] is closest to, if it's no more than about
-     * one letter in five ([oneIn]) out, spaces aside ("Harbor Lights" for
+     * one letter in four ([oneIn]) out, spaces aside ("Harbor Lights" for
      * "Harbour Lights", "Ivy and the Gravel Road" for "Ivy & the Gravel Road",
-     * "Slipk Noth" for "Slipknot"): Whisper mishearing a name.  Null if none
-     * is that close.
+     * "Slipk Noth" for "Slipknot"): Whisper mishearing a name.  One in five
+     * missed "Marrelin Manson" (1.0.24-pre10).  Null if none is that close.
      */
-    fun closest(heard: String, names: List<String>, oneIn: Int = 5): String? {
+    fun closest(heard: String, names: List<String>, oneIn: Int = 4): String? {
         val said = letters(heard)
         var best: String? = null
         var least = Int.MAX_VALUE

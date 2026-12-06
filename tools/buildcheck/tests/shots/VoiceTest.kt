@@ -93,6 +93,9 @@ class VoiceTest {
         // A name Whisper doesn't know comes in pieces (1.0.24-pre5: "Slipk Noth").
         assertEquals("Kestrel", VoiceText.closest("Kest Rell", names))
         assertEquals("Saltwater Static", VoiceText.closest("Salt Water Static", names + "Saltwater Static"))
+        // Three letters out of fourteen (1.0.24-pre10 in the car: "Marrelin Manson").
+        assertEquals("Mara Lindqvist", VoiceText.closest("Marra Lindkvest", names + "Mara Lindqvist"))
+        assertNull(VoiceText.closest("Marra Lindkvest", names + "Mara Lindqvist", 5))
         // Too far out to be the same name, or too short to tell.
         assertNull(VoiceText.closest("Harbour Nights Orchestra", names))
         assertNull(VoiceText.closest("Kes", names))
@@ -138,8 +141,8 @@ class VoiceTest {
     @Test
     fun theArtistsOwnSongIsFoundFurtherOutAndByItsWords() {
         val names = listOf("Wait and Wade", "Mile Markers")
-        assertNull(VoiceText.closest("Weight and Wade", names))
-        assertEquals("Wait and Wade", VoiceText.closest("Weight and Wade", names, 3))
+        assertNull(VoiceText.closest("Weight an Wade", names))
+        assertEquals("Wait and Wade", VoiceText.closest("Weight an Wade", names, 3))
         assertEquals(listOf("weight", "wade"), VoiceText.longWords("Weight and Wade, wade"))
         assertTrue(VoiceText.isBy("Harbour Lights feat. Kestrel", "Harbour Lights"))
         assertFalse(VoiceText.isBy("Kestrel", "Harbour Lights"))
@@ -154,9 +157,9 @@ class VoiceTest {
         }
         Library.source = library
         Library.clearCache()
-        val found = runBlocking { Voice.lookUp("Weight and Wade by Harbour Lights") }
+        val found = runBlocking { Voice.lookUp("Weight an Wade by Harbour Lights") }
         assertEquals("Wait and Wade" to Voice.How.PART_OF_IT, found.query to found.how)
-        assertEquals(listOf("Weight and Wade by Harbour Lights", "Weight and Wade", "Harbour Lights",
+        assertEquals(listOf("Weight an Wade by Harbour Lights", "Weight an Wade", "Harbour Lights",
             "weight", "wade", "Wait and Wade"), library.searches)
     }
 

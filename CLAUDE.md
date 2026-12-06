@@ -193,8 +193,9 @@ added is shown what the others show (`WidgetUpdater.refresh`).
 - Whisper mishears names it wasn't told to expect (1.0.24-pre2: "Bullet
   Form My Valentine"), and the server only finds a search with every word
   in one name.  So when what was heard finds nothing, a voice search looks
-  for the library's name a few letters out from it, about one in five at
-  most, spaces aside (Whisper splits a name it doesn't know: "Slipk Noth")
+  for the library's name a few letters out from it, about one in four at
+  most (one in five missed "Marrelin Manson", -pre10), spaces aside
+  (Whisper splits a name it doesn't know: "Slipk Noth")
   (`Voice.lookUp`, `VoiceText.closest`: the artists, and the albums
   Whisper's hinted), and the box shows what it searched for.  "… by …" is
   the album or song, as said or as the library names it; else the artist
