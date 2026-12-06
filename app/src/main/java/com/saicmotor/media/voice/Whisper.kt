@@ -57,7 +57,7 @@ class WhisperSpeech(context: Context) : SpeechToText {
     }
 
     companion object {
-        const val MODEL = "whisper/ggml-base.en-q5_1.bin"
+        const val MODEL = "whisper/ggml-base.en-q8_0.bin"
         private const val TAG = "CarMedia.Voice"
         /**
          * The head unit has two fast cores (Cortex-A72) and four slow ones

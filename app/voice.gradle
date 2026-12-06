@@ -5,10 +5,10 @@
 import java.security.MessageDigest
 
 def voiceDir    = buildscript.sourceFile.parentFile.canonicalFile    // app/
-def modelName   = 'ggml-base.en-q5_1.bin'
+def modelName   = 'ggml-base.en-q8_0.bin'
 // Pinned to a commit of the model repository, and checked against its SHA-256.
 def modelUrl    = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/' + modelName
-def modelSha256 = '4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f'
+def modelSha256 = 'a4d4a0768075e13cfd7e19df3ae2dbc4a68d37d36a7dad45e8410c9a34f8c87e'
 def modelAssets = layout.buildDirectory.dir('whisper-assets').get().asFile
 def modelFile   = new File(modelAssets, "whisper/$modelName")
 
@@ -26,7 +26,8 @@ def whisperModel = tasks.register('whisperModel') {
     inputs.property 'sha256', modelSha256
     outputs.file modelFile
     doLast {
-        // A model used before (up to 1.0.24-pre7, tiny) would be packed in too.
+        // A model used before (up to 1.0.24-pre7 tiny, up to -pre12 base's
+        // q5_1) would be packed in too.
         modelFile.parentFile.listFiles()?.each { if (it.name != modelFile.name) it.delete() }
         if (modelFile.exists() && sha256(modelFile) == modelSha256) return
         modelFile.parentFile.mkdirs()

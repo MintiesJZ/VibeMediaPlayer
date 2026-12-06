@@ -53,11 +53,11 @@ static void stop_repeats(struct whisper_context *ctx, struct whisper_state *stat
 
 // Whisper's threads share out each step of the work, so one on a slow core
 // holds up the other.  The head unit has two fast cores (Cortex-A72) and four
-// slow ones (A35), and Android put one of the two threads on a slow one:
-// Whisper took 5.2-5.5 s in the car (1.0.24-pre11), and whisper-cli on the
-// head unit took 5.0 s on an A72 and an A35, 3.2 s on both A72s.  So the
-// thread that runs Whisper keeps to the fastest cores, and the threads
-// Whisper starts from it do too (they inherit it).
+// slow ones (A35), and Android can put a thread on a slow one.  So the thread
+// that runs Whisper keeps to the fastest cores, and the threads Whisper
+// starts from it do too (they inherit it).  Timed on the head unit with the
+// app's settings, it saves only ~0.3 s (5.1 s → 4.8 s with q5_1): most of a
+// search's time is the hint (CLAUDE.md, "Voice search").
 static void keep_to_fastest_cores(void) {
     static cpu_set_t fastest;
     static int found = -1;     // how many; -1 until looked for

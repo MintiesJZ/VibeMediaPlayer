@@ -265,7 +265,7 @@ class SearchFragment : RowsPageFragment() {
             listening?.cancel()
             showVoice(VoiceUi.IDLE)
         }
-        // Nor Whisper's model (~190 MB) kept: it was until Search itself was
+        // Nor Whisper's model (~210 MB) kept: it was until Search itself was
         // left, so with Search on screen when the driver went to the home
         // screen the app stayed at ~300 MB in the background, not ~115 MB.
         // It loads again (under half a second) while the next search is said.

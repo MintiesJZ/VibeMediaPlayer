@@ -144,7 +144,7 @@ added is shown what the others show (`WidgetUpdater.refresh`).
 
 - The head unit has no speech recogniser (nothing answers
   `RecognizerIntent`), so the app carries its own: whisper.cpp with
-  Whisper's base.en model (q5_1, ~60 MB, in the APK's assets uncompressed,
+  Whisper's base.en model (q8_0, ~82 MB, in the APK's assets uncompressed,
   read straight from them).  Both are pinned by version and SHA-256 in
   `app/voice.gradle` (the model, downloaded at build time into
   `build/whisper-assets`, never committed) and `app/src/main/cpp/CMakeLists.txt`
@@ -181,12 +181,23 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   more.  2 threads: the head unit's two Cortex-A72s; the four A35s only
   hold them up (2 threads encode about as fast as 6, and write the words
   faster).  In all 8.1 s → 3.2 s; 1.0.24-pre1 took 7.1 s on a 3.2 s search.
-  Android put one of the two threads on an A35, though: base took 5.2–5.5 s
-  in the car (-pre11), as whisper-cli did on an A72 and an A35 (5.0 s;
-  both A72s 3.2 s, both A35s 11.9 s).  So the thread running Whisper keeps
-  to the fastest cores, and the ones it starts inherit that
-  (`keep_to_fastest_cores` in `voice.c`, from each core's top speed).
-- Whisper's model is let go of (~190 MB) once Search isn't on screen
+- With base, most of the time is the hint: Whisper reads it before it
+  writes a word.  Timed on the head unit with the app's own settings (a
+  harness with `voice.c`'s, not whisper-cli: its `-mc 0` drops the prompt
+  altogether, which is how 3.2 s was once taken for base's time), q5_1, a
+  3.5 s clip: no hint 2.8 s, 300 characters 3.9 s, 600 (`Voice.hint`'s
+  most) 4.8 s, and the app ~0.5 s more (5.2–5.5 s in the car, -pre11 and
+  -pre12).  The hint stays at 600: without it, on spoken clips, base heard
+  "Pull it for my Valentine", "Gorillis", "7 dust", "sleep not".  q8_0 is
+  quicker on the head unit's A72s than q5_1 (no dot-product instructions to
+  unpack q5 with): 3.5 s with the 600-character hint (no hint 2.2 s), and
+  the same words on 48 of 52 spoken clips on the PC, the rest no worse
+  ("Harborlights", "Kin" for "Kan").  So since -pre13 it's q8_0 (~22 MB
+  more APK).  The thread running Whisper keeps to the fastest cores, and
+  the ones it starts inherit that (`keep_to_fastest_cores` in `voice.c`,
+  from each core's top speed): ~0.3 s on the bench.  Flash attention is
+  whisper.cpp's default already.
+- Whisper's model is let go of (~210 MB) once Search isn't on screen
   (`SearchFragment.onStop`), the app in the background included.
 - Told only a few seconds of sound, Whisper sometimes says what it heard
   again and again until it runs out of words (1.0.24-pre2: "Bullet for My

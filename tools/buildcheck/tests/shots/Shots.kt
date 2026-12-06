@@ -425,7 +425,7 @@ class Shots {
         org.junit.Assert.assertEquals(a.getString(com.saicmotor.media.R.string.voice_nothing), box.hint.toString())
     }
 
-    /** Whisper's model (~190 MB) isn't kept once the app's behind another screen, Search left showing. */
+    /** Whisper's model (~210 MB) isn't kept once the app's behind another screen, Search left showing. */
     @Test fun search_lets_go_of_whisper_behind_another_screen() {
         nightMode(true)
         val speech = FakeSpeech("")
