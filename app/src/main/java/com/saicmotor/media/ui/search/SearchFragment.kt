@@ -143,7 +143,7 @@ class SearchFragment : RowsPageFragment() {
                     Log.i(TAG, "Voice search — nothing heard")
                     showVoice(VoiceUi.IDLE, R.string.voice_nothing)
                 }
-                is Clip.Heard -> {
+                is Clip.Heard -> try {
                     showVoice(VoiceUi.WORKING)
                     val started = SystemClock.elapsedRealtime()
                     val failed = ready.await()
@@ -187,6 +187,11 @@ class SearchFragment : RowsPageFragment() {
                             search(wanted.query)
                         }
                     }
+                } catch (e: CancellationException) {
+                    // 1.0.24-pre9 in the car: one search ended here with nothing
+                    // logged, the screen not left.  The reason is the coroutine's own.
+                    Log.i(TAG, "Voice search — stopped before it was worked out: ${e.javaClass.simpleName}, ${e.message}")
+                    throw e
                 }
             }
         }
