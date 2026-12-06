@@ -46,28 +46,43 @@ object Voice {
 
     /**
      * What to search for, [heard] being what Whisper made of it: what was
-     * heard, if the library has it; if not, the album or the artist of
-     * "… by …" ("Tide Tables by Harbour Lights": the server wants every word
-     * in one name); if not, the library's name it's a few letters out from.
-     * Whisper mishears a name it wasn't told to expect (1.0.24-pre2:
-     * "Bullet Form My Valentine", and nothing found).
+     * heard, if the library has it.  If not, and it's "… by …" ("Tide
+     * Tables by Harbour Lights": the server wants every word in one name),
+     * the album or song, as said or as the library names it; if not that,
+     * the artist as the library names them, and of theirs the album or song
+     * that's closest to what was said, or else the artist.  If not, the
+     * library's name it's a few letters out from.  Whisper mishears names it
+     * wasn't told to expect (1.0.24-pre2: "Bullet Form My Valentine", and
+     * nothing found; -pre5: "… by a Slipknot", the song misheard).
      */
     suspend fun lookUp(heard: String): Search {
         val asHeard = find(heard) ?: return Search(heard, null, How.AS_HEARD)
         if (asHeard.hasAny()) return Search(heard, asHeard, How.AS_HEARD)
-        val parts = VoiceText.byParts(heard)
-        for (part in parts) {
-            val found = find(part) ?: continue
-            if (found.hasAny()) return Search(part, found, How.PART_OF_IT)
-        }
         val names = names()
-        for (said in listOf(heard) + parts) {
-            val name = withContext(Library.io) { VoiceText.closest(said, names) } ?: continue
-            val found = find(name) ?: continue
-            if (found.hasAny()) return Search(name, found, How.CLOSEST_NAME)
+        val parts = VoiceText.byParts(heard)
+        if (parts.size == 2) {
+            val (what, who) = parts
+            for (title in listOfNotNull(what, closest(what, names))) {
+                val found = find(title) ?: continue
+                if (found.hasAny()) return Search(title, found, How.PART_OF_IT)
+            }
+            val artist = closest(who, names) ?: who
+            val theirs = find(artist)
+            if (theirs != null && theirs.hasAny()) {
+                val title = closest(what, theirs.albums.map { it.name } + theirs.songs.map { it.title })
+                val found = title?.let { find(it) }
+                if (title != null && found != null && found.hasAny()) return Search(title, found, How.PART_OF_IT)
+                return Search(artist, theirs, How.PART_OF_IT)
+            }
         }
+        val name = closest(heard, names)
+        val found = name?.let { find(it) }
+        if (name != null && found != null && found.hasAny()) return Search(name, found, How.CLOSEST_NAME)
         return Search(heard, asHeard, How.AS_HEARD)
     }
+
+    private suspend fun closest(said: String, names: List<String>) =
+        withContext(Library.io) { VoiceText.closest(said, names) }
 
     private fun SubsonicResults.hasAny() = artists.isNotEmpty() || albums.isNotEmpty() || songs.isNotEmpty()
 
@@ -140,24 +155,34 @@ object VoiceText {
     /**
      * What was said, the first time only: told only a few seconds of sound,
      * Whisper sometimes says it again ("Bullet for My Valentine, Bullet for My
-     * Valentine, …", 1.0.24-pre2), the last time perhaps cut short.  A name
-     * that repeats a word itself ("Duran Duran") has no stop in between.
+     * Valentine, …", 1.0.24-pre2), not always the same ("Slipk Noth, Slip
+     * Noth", -pre5), the last time perhaps cut short.  A name that repeats a
+     * word itself ("Duran Duran") has no stop in between.
      */
     private fun once(words: String): String {
-        val all = wordsOf(words)
-        for (stop in end.findAll(words)) {
-            val first = words.substring(0, stop.range.first).trim()
-            val one = wordsOf(first)
-            if (one.isEmpty() || all.size <= one.size) continue
-            val again = all.indices.all { i ->
-                all[i] == one[i % one.size] || (i == all.lastIndex && one[i % one.size].startsWith(all[i]))
+        val stops = end.findAll(words).map { it.range.first }.toList()
+        // Each piece between stops, with where it ends.
+        val pieces = (listOf(-1) + stops).zip(stops + words.length) { from, to -> letters(words.substring(from + 1, to)) to to }
+            .filter { it.first.isNotEmpty() }
+        // The first copy is the first k pieces ("Play, Kestrel Lights" is two).
+        for (k in 1 until pieces.size) {
+            val copies = pieces.chunked(k).map { copy -> copy.joinToString("") { it.first } }
+            val first = copies[0]
+            val again = copies.drop(1).withIndex().all { (i, copy) ->
+                alike(copy, first) || (i == copies.size - 2 && copy.length < first.length && alike(copy, first.take(copy.length)))
             }
-            if (again) return first
+            if (again) return words.substring(0, pieces[k - 1].second).trim()
         }
         return words
     }
 
     private fun wordsOf(text: String) = text.lowercase().split(notWord).filter(String::isNotEmpty)
+
+    /** Just the letters (and numbers): Whisper splits a name it doesn't know ("Slipk Noth"). */
+    private fun letters(text: String) = wordsOf(text).joinToString("")
+
+    /** No more than about one letter in five out. */
+    private fun alike(a: String, b: String) = lettersOut(a, b) <= maxOf(a.length, b.length) / 5
 
     /** The last "by" of what was said: "Stand by Me by Ruth Okonkwo". */
     private val by = Regex("""^(.+)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE)
@@ -170,16 +195,17 @@ object VoiceText {
 
     /**
      * The one of [names] that [heard] is closest to, if it's no more than about
-     * one letter in five out ("Harbor Lights" for "Harbour Lights", "Ivy and
-     * the Gravel Road" for "Ivy & the Gravel Road"): Whisper mishearing a
-     * name.  Null if none is that close.
+     * one letter in five out, spaces aside ("Harbor Lights" for "Harbour
+     * Lights", "Ivy and the Gravel Road" for "Ivy & the Gravel Road", "Slipk
+     * Noth" for "Slipknot"): Whisper mishearing a name.  Null if none is that
+     * close.
      */
     fun closest(heard: String, names: List<String>): String? {
-        val said = wordsOf(heard).joinToString(" ")
+        val said = letters(heard)
         var best: String? = null
         var least = Int.MAX_VALUE
         for (name in names) {
-            val known = wordsOf(name).joinToString(" ")
+            val known = letters(name)
             val allowed = maxOf(said.length, known.length) / 5
             if (known.isEmpty() || abs(known.length - said.length) > allowed) continue
             val out = lettersOut(said, known)

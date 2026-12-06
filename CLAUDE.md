@@ -181,14 +181,19 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   context did sometimes, and more often with the hint.  So Whisper is
   stopped once its words start over (`stop_repeats` in `voice.c`: the last
   few tokens the same as the ones before them) and `VoiceText.search`
-  keeps the first time (`once`).
+  keeps the first time (`once`), also when the copies aren't quite the
+  same (-pre5: "Slipk Noth, Slip Noth").
 - Whisper mishears names it wasn't told to expect (1.0.24-pre2: "Bullet
   Form My Valentine"), and the server only finds a search with every word
   in one name.  So when what was heard finds nothing, a voice search looks
-  for the album or the artist of "… by …", then for the library's artist
-  (or hinted album) a few letters out from it, about one in five at most
-  (`Voice.lookUp`, `VoiceText.closest`), and the box shows what it searched
-  for.  What that found is shown without asking the server again
+  for the library's name a few letters out from it, about one in five at
+  most, spaces aside (Whisper splits a name it doesn't know: "Slipk Noth")
+  (`Voice.lookUp`, `VoiceText.closest`: the artists, and the albums
+  Whisper's hinted), and the box shows what it searched for.  "… by …" is
+  the album or song, as said or as the library names it; else the artist
+  as the library names them, and of what the server finds for them, the
+  album or song closest to what was said (1.0.24-pre5: "… by a Slipknot",
+  the song misheard), or else the artist.  What that found is shown without asking the server again
   (`heardFound`).  Typed searches are left as typed.
 - The log says how long it took, never what was said (tag `CarMedia.Voice`):
   the model loading, the wait for it and for the library's names, Whisper

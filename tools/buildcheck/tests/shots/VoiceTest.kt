@@ -61,6 +61,9 @@ class VoiceTest {
         assertEquals("Kestrel Lights", VoiceText.search("Play Kestrel Lights, Play Kestrel Lights,"))
         assertEquals("Kestrel Lights", VoiceText.search("Play Kestrel Lights, Kestrel Lights, Kestrel"))
         assertEquals("", VoiceText.search("Thank you. Thank you."))
+        // Not quite the same again (1.0.24-pre5 in the car: "Slipk Noth, Slip Noth").
+        assertEquals("Kestral Lights", VoiceText.search("Kestral Lights, Kestrel Light"))
+        assertEquals("Kestrel Lights", VoiceText.search("Play, Kestrel Lights, Play, Kestrel Lights,"))
         // A name that says something twice is kept as it is.
         assertEquals("Duran Duran", VoiceText.search("Duran Duran."))
         assertEquals("Love, Love Me Do", VoiceText.search("Love, Love Me Do."))
@@ -75,6 +78,9 @@ class VoiceTest {
         assertEquals("Night Freight", VoiceText.closest("night fright", names))
         assertEquals("Ivy & the Gravel Road", VoiceText.closest("Ivy and the Gravel Road", names))
         assertEquals("Kestrel", VoiceText.closest("Kestral", names))
+        // A name Whisper doesn't know comes in pieces (1.0.24-pre5: "Slipk Noth").
+        assertEquals("Kestrel", VoiceText.closest("Kest Rell", names))
+        assertEquals("Saltwater Static", VoiceText.closest("Salt Water Static", names + "Saltwater Static"))
         // Too far out to be the same name, or too short to tell.
         assertNull(VoiceText.closest("Harbour Nights Orchestra", names))
         assertNull(VoiceText.closest("Kes", names))
@@ -91,16 +97,22 @@ class VoiceTest {
     /** What's searched for: as heard if the server finds it, else part of it, else the closest name. */
     @Test
     fun nothingFoundAsHeardSearchesForWhatWasMeant() {
-        val library = FakeLibrary().apply { finds = { it == "Harbour Lights" || it == "Tide Tables" } }
+        val library = FakeLibrary().apply { finds = { it in setOf("Harbour Lights", "Tide Tables", "Mile Markers") } }
         Library.source = library
         Library.clearCache()
         fun lookUp(heard: String) = runBlocking { Voice.lookUp(heard) }
         fun searched(heard: String) = lookUp(heard).let { it.query to it.how }
         assertEquals("Harbour Lights" to Voice.How.AS_HEARD, searched("Harbour Lights"))
         assertEquals("Tide Tables" to Voice.How.PART_OF_IT, searched("Tide Tables by Harbour Lights"))
-        assertEquals("Harbour Lights" to Voice.How.PART_OF_IT, searched("Tide Tablets by Harbour Lights"))
+        // An album Whisper's told to expect, misheard.
+        assertEquals("Tide Tables" to Voice.How.PART_OF_IT, searched("Tide Tablets by Harbour Lights"))
+        // 1.0.24-pre5 in the car: "… by a Slipknot", the song misheard: the artist's own, closest.
+        assertEquals("Mile Markers" to Voice.How.PART_OF_IT, searched("Mile Markerz by a Harbor Lights"))
+        // Nothing of theirs that close: the artist.
+        assertEquals("Harbour Lights" to Voice.How.PART_OF_IT, searched("Something Else by a Harbor Lights"))
         assertEquals("Harbour Lights" to Voice.How.CLOSEST_NAME, searched("Harbor Lights"))
         assertEquals("Something Else" to Voice.How.AS_HEARD, searched("Something Else"))
+        assertEquals("Something Else by Nobody" to Voice.How.AS_HEARD, searched("Something Else by Nobody"))
         // The server not answering is left to the search page to show.
         library.failWith = SubsonicException(SubsonicException.Kind.NETWORK, "no connection")
         assertNull(lookUp("Harbor Lights").found)
