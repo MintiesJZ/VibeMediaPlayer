@@ -489,7 +489,9 @@ class StreamingTest {
         server.goDown()
         heard.clear()
         val s = startService()
-        drive(s, 5_000, until = { heard.size >= 100 })
+        // 20 s on the test's clock, as the test before: 5 s is half a second
+        // of real time, and the release build's runner was once too slow for it.
+        drive(s, 20_000, until = { heard.size >= 100 })
         assertTrue("played without the server", heard.size >= 100)
         assertEquals("from its beginning", 0 to 0, heard.first())
         s.onDestroy()
