@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import com.saicmotor.media.R
 import com.saicmotor.media.data.Library
 import com.saicmotor.media.service.MediaService
+import com.saicmotor.media.subsonic.SubsonicResults
 import com.saicmotor.media.ui.common.Row
 import com.saicmotor.media.ui.common.RowsPageFragment
 import com.saicmotor.media.voice.Clip
@@ -41,6 +42,8 @@ class SearchFragment : RowsPageFragment() {
     private var listening: Job? = null
     /** The mic was pressed again while listening: the speaker's done. */
     private var doneSpeaking = false
+    /** What a voice search found for its query, already asked for (`Voice.lookUp`). */
+    private var heardFound: Pair<String, SubsonicResults>? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         input = view.findViewById(R.id.query)
@@ -166,11 +169,22 @@ class SearchFragment : RowsPageFragment() {
                         heard == null -> showVoice(VoiceUi.IDLE, R.string.voice_failed)
                         q.isEmpty()   -> showVoice(VoiceUi.IDLE, R.string.voice_nothing)
                         else -> {
+                            val looking = SystemClock.elapsedRealtime()
+                            val wanted = Voice.lookUp(q)
+                            val took = (SystemClock.elapsedRealtime() - looking) / 1000.0
+                            when (wanted.how) {
+                                Voice.How.PART_OF_IT -> Log.i(TAG, String.format(Locale.US,
+                                    "Voice search — nothing found as heard: searched for part of it (… by …), in %.1f s", took))
+                                Voice.How.CLOSEST_NAME -> Log.i(TAG, String.format(Locale.US,
+                                    "Voice search — nothing found as heard: searched for the library's closest name, in %.1f s", took))
+                                Voice.How.AS_HEARD -> Unit
+                            }
                             showVoice(VoiceUi.IDLE)
-                            input.setText(q)
-                            input.setSelection(q.length)
+                            heardFound = wanted.found?.let { wanted.query to it }
+                            input.setText(wanted.query)
+                            input.setSelection(wanted.query.length)
                             typing?.cancel()
-                            search(q)
+                            search(wanted.query)
                         }
                     }
                 }
@@ -196,7 +210,9 @@ class SearchFragment : RowsPageFragment() {
     override suspend fun load(): List<Row> {
         val q = query
         if (q.isEmpty()) return emptyList()
-        val found = Library.load { search(q) }
+        // A voice search's results came with working out what to search for.
+        val found = heardFound?.takeIf { it.first == q }?.second ?: Library.load { search(q) }
+        heardFound = null
         val parent = MediaService.searchNodeId(q)
         return buildList {
             if (found.artists.isNotEmpty()) {

@@ -2,9 +2,12 @@ package com.saicmotor.media.voice
 
 import android.content.Context
 import com.saicmotor.media.data.Library
+import com.saicmotor.media.subsonic.SubsonicResults
 import com.saicmotor.media.ui.common.Playback
 import com.saicmotor.media.ui.common.PlayerState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /**
  * Voice search's parts (CLAUDE.md, "Voice search").  Tests swap them for
@@ -25,12 +28,62 @@ object Voice {
      * and lately.  Blank if the library can't be had.
      */
     suspend fun hint(): String = try {
-        val albums = Library.load("voice-hint") { albumList("frequent", 40) + albumList("recent", 40) }
+        val albums = hintAlbums()
         VoiceText.hint(albums.map { it.artist } + albums.map { it.name })
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         ""
+    }
+
+    private suspend fun hintAlbums() =
+        Library.load("voice-hint") { albumList("frequent", 40) + albumList("recent", 40) }
+
+    /** What a voice search looks for ([query]), [how] it came to it, and what it [found] (null: not asked). */
+    class Search(val query: String, val found: SubsonicResults?, val how: How)
+
+    enum class How { AS_HEARD, PART_OF_IT, CLOSEST_NAME }
+
+    /**
+     * What to search for, [heard] being what Whisper made of it: what was
+     * heard, if the library has it; if not, the album or the artist of
+     * "… by …" ("Tide Tables by Harbour Lights": the server wants every word
+     * in one name); if not, the library's name it's a few letters out from.
+     * Whisper mishears a name it wasn't told to expect (1.0.24-pre2:
+     * "Bullet Form My Valentine", and nothing found).
+     */
+    suspend fun lookUp(heard: String): Search {
+        val asHeard = find(heard) ?: return Search(heard, null, How.AS_HEARD)
+        if (asHeard.hasAny()) return Search(heard, asHeard, How.AS_HEARD)
+        val parts = VoiceText.byParts(heard)
+        for (part in parts) {
+            val found = find(part) ?: continue
+            if (found.hasAny()) return Search(part, found, How.PART_OF_IT)
+        }
+        val names = names()
+        for (said in listOf(heard) + parts) {
+            val name = withContext(Library.io) { VoiceText.closest(said, names) } ?: continue
+            val found = find(name) ?: continue
+            if (found.hasAny()) return Search(name, found, How.CLOSEST_NAME)
+        }
+        return Search(heard, asHeard, How.AS_HEARD)
+    }
+
+    private fun SubsonicResults.hasAny() = artists.isNotEmpty() || albums.isNotEmpty() || songs.isNotEmpty()
+
+    private suspend fun find(query: String): SubsonicResults? = orNull { Library.load { search(query) } }
+
+    /** The library's artists, then the albums Whisper's told to expect. */
+    private suspend fun names(): List<String> =
+        orNull { Library.load("lib:artists") { artists() } }.orEmpty().map { it.name } +
+            orNull { hintAlbums() }.orEmpty().map { it.name }
+
+    private suspend fun <T> orNull(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 }
 
@@ -105,6 +158,53 @@ object VoiceText {
     }
 
     private fun wordsOf(text: String) = text.lowercase().split(notWord).filter(String::isNotEmpty)
+
+    /** The last "by" of what was said: "Stand by Me by Ruth Okonkwo". */
+    private val by = Regex("""^(.+)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE)
+
+    /** "Tide Tables by Harbour Lights": the album, then the artist.  None without a "by". */
+    fun byParts(heard: String): List<String> {
+        val parts = by.find(heard)?.groupValues?.drop(1) ?: return emptyList()
+        return parts.map { it.trim { c -> c in EDGES } }.filter(String::isNotEmpty)
+    }
+
+    /**
+     * The one of [names] that [heard] is closest to, if it's no more than about
+     * one letter in five out ("Harbor Lights" for "Harbour Lights", "Ivy and
+     * the Gravel Road" for "Ivy & the Gravel Road"): Whisper mishearing a
+     * name.  Null if none is that close.
+     */
+    fun closest(heard: String, names: List<String>): String? {
+        val said = wordsOf(heard).joinToString(" ")
+        var best: String? = null
+        var least = Int.MAX_VALUE
+        for (name in names) {
+            val known = wordsOf(name).joinToString(" ")
+            val allowed = maxOf(said.length, known.length) / 5
+            if (known.isEmpty() || abs(known.length - said.length) > allowed) continue
+            val out = lettersOut(said, known)
+            if (out <= allowed && out < least) {
+                best = name
+                least = out
+            }
+        }
+        return best
+    }
+
+    /** Letters to change, add or take away to make [a] into [b]. */
+    private fun lettersOut(a: String, b: String): Int {
+        var before = IntArray(b.length + 1) { it }
+        var now = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            now[0] = i
+            for (j in 1..b.length) {
+                val change = if (a[i - 1] == b[j - 1]) 0 else 1
+                now[j] = minOf(before[j] + 1, now[j - 1] + 1, before[j - 1] + change)
+            }
+            before = now.also { now = before }
+        }
+        return before[b.length]
+    }
 
     /** [names] as Whisper's prompt: each once, in order, as many as fit. */
     fun hint(names: List<String?>): String {

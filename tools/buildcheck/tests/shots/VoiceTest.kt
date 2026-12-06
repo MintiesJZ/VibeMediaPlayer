@@ -1,14 +1,18 @@
 package shots
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.saicmotor.media.data.Library
+import com.saicmotor.media.subsonic.SubsonicException
 import com.saicmotor.media.voice.CarMicrophone
 import com.saicmotor.media.voice.Clip
 import com.saicmotor.media.voice.EndPointer
 import com.saicmotor.media.voice.EndPointer.Verdict
+import com.saicmotor.media.voice.Voice
 import com.saicmotor.media.voice.VoiceText
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -61,6 +65,45 @@ class VoiceTest {
         assertEquals("Duran Duran", VoiceText.search("Duran Duran."))
         assertEquals("Love, Love Me Do", VoiceText.search("Love, Love Me Do."))
         assertEquals("Cold Coffee, Warm Hands", VoiceText.search("Cold Coffee, Warm Hands."))
+    }
+
+    /** 1.0.24-pre2 in the car: "Bullet Form My Valentine", and nothing found. */
+    @Test
+    fun aMisheardNameIsTheLibrarysClosest() {
+        val names = listOf("Harbour Lights", "Night Freight", "Ivy & the Gravel Road", "Kestrel", "Kestrel II")
+        assertEquals("Harbour Lights", VoiceText.closest("Harbor Lights", names))
+        assertEquals("Night Freight", VoiceText.closest("night fright", names))
+        assertEquals("Ivy & the Gravel Road", VoiceText.closest("Ivy and the Gravel Road", names))
+        assertEquals("Kestrel", VoiceText.closest("Kestral", names))
+        // Too far out to be the same name, or too short to tell.
+        assertNull(VoiceText.closest("Harbour Nights Orchestra", names))
+        assertNull(VoiceText.closest("Kes", names))
+        assertNull(VoiceText.closest("Kestrel", emptyList()))
+    }
+
+    @Test
+    fun byIsTheAlbumThenTheArtist() {
+        assertEquals(listOf("Tide Tables", "Harbour Lights"), VoiceText.byParts("Tide Tables by Harbour Lights"))
+        assertEquals(listOf("Stand by Me", "Ruth Okonkwo"), VoiceText.byParts("Stand by Me by Ruth Okonkwo"))
+        assertEquals(emptyList<String>(), VoiceText.byParts("Harbour Lights"))
+    }
+
+    /** What's searched for: as heard if the server finds it, else part of it, else the closest name. */
+    @Test
+    fun nothingFoundAsHeardSearchesForWhatWasMeant() {
+        val library = FakeLibrary().apply { finds = { it == "Harbour Lights" || it == "Tide Tables" } }
+        Library.source = library
+        Library.clearCache()
+        fun lookUp(heard: String) = runBlocking { Voice.lookUp(heard) }
+        fun searched(heard: String) = lookUp(heard).let { it.query to it.how }
+        assertEquals("Harbour Lights" to Voice.How.AS_HEARD, searched("Harbour Lights"))
+        assertEquals("Tide Tables" to Voice.How.PART_OF_IT, searched("Tide Tables by Harbour Lights"))
+        assertEquals("Harbour Lights" to Voice.How.PART_OF_IT, searched("Tide Tablets by Harbour Lights"))
+        assertEquals("Harbour Lights" to Voice.How.CLOSEST_NAME, searched("Harbor Lights"))
+        assertEquals("Something Else" to Voice.How.AS_HEARD, searched("Something Else"))
+        // The server not answering is left to the search page to show.
+        library.failWith = SubsonicException(SubsonicException.Kind.NETWORK, "no connection")
+        assertNull(lookUp("Harbor Lights").found)
     }
 
     @Test

@@ -67,8 +67,8 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(60 service tests, 32 streaming tests, 3 for `LiveDownload`, 27 screenshot tests →
-`tools/buildcheck/app/build/shots`, 13 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
+(60 service tests, 32 streaming tests, 3 for `LiveDownload`, 28 screenshot tests →
+`tools/buildcheck/app/build/shots`, 16 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
 unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
 launcher, 7 of them with SmartTube too, skipped unless their APKs are
 given: `tools/firmware/README.md`).
@@ -182,6 +182,14 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   stopped once its words start over (`stop_repeats` in `voice.c`: the last
   few tokens the same as the ones before them) and `VoiceText.search`
   keeps the first time (`once`).
+- Whisper mishears names it wasn't told to expect (1.0.24-pre2: "Bullet
+  Form My Valentine"), and the server only finds a search with every word
+  in one name.  So when what was heard finds nothing, a voice search looks
+  for the album or the artist of "… by …", then for the library's artist
+  (or hinted album) a few letters out from it, about one in five at most
+  (`Voice.lookUp`, `VoiceText.closest`), and the box shows what it searched
+  for.  What that found is shown without asking the server again
+  (`heardFound`).  Typed searches are left as typed.
 - The log says how long it took, never what was said (tag `CarMedia.Voice`):
   the model loading, the wait for it and for the library's names, Whisper
   itself (threads, frames), and in all.

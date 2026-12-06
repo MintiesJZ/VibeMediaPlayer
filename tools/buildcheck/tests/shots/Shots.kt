@@ -89,6 +89,10 @@ object Sample {
 }
 
 class FakeLibrary(var configured: Boolean = true, var failWith: SubsonicException? = null) : LibrarySource {
+    /** The searches the server finds something for (null: all of them). */
+    var finds: ((String) -> Boolean)? = null
+    /** Every search asked for, in order. */
+    val searches = mutableListOf<String>()
     override val isConfigured get() = configured
     override val serverName get() = "music.example.com"
     override fun coverUrl(coverArt: String?, sizePx: Int) = coverArt?.let { "fake://cover/$it" }
@@ -110,7 +114,9 @@ class FakeLibrary(var configured: Boolean = true, var failWith: SubsonicExceptio
     override fun genres() = answer { Sample.genres }
     override fun genreAlbums(genre: String) = answer { Sample.albums.take(13) }
     override fun search(query: String) = answer {
-        SubsonicResults(Sample.artists.take(4), Sample.albums.drop(4).take(8), (0 until 6).flatMap { Sample.songs(it * 2, 2) })
+        searches += query
+        if (finds?.invoke(query) == false) SubsonicResults(emptyList(), emptyList(), emptyList())
+        else SubsonicResults(Sample.artists.take(4), Sample.albums.drop(4).take(8), (0 until 6).flatMap { Sample.songs(it * 2, 2) })
     }
     override fun ping() = answer { SubsonicServerInfo("navidrome", "0.53.3") }
 }
@@ -413,6 +419,29 @@ class Shots {
         val box = a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.query)
         org.junit.Assert.assertEquals("", box.text.toString())
         org.junit.Assert.assertEquals(a.getString(com.saicmotor.media.R.string.voice_nothing), box.hint.toString())
+    }
+
+    /**
+     * A name Whisper mishears is searched for as the library has it, and the
+     * server's asked for each search once (1.0.24-pre2: "Bullet Form My
+     * Valentine", and nothing found).
+     */
+    @Test fun search_by_voice_misheard_name() {
+        nightMode(true)
+        fake.finds = { it == "Harbour Lights" }
+        val mic = FakeMicrophone()
+        Voice.microphone = mic; Voice.music = FakeMusic(on = false); Voice.speech = FakeSpeech("Play Harbor Lights.")
+        val a = launch().apply { show(MainActivity.Destination.SEARCH) }
+        settle()
+        a.findViewById<android.view.View>(com.saicmotor.media.R.id.mic).performClick()
+        settle()
+        mic.hears(FloatArray(16_000))
+        settle()
+        val box = a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.query)
+        val list = a.findViewById<androidx.recyclerview.widget.RecyclerView>(com.saicmotor.media.R.id.list)
+        org.junit.Assert.assertEquals("Harbour Lights", box.text.toString())
+        org.junit.Assert.assertTrue("found", list.adapter!!.itemCount > 0)
+        org.junit.Assert.assertEquals(listOf("Harbor Lights", "Harbour Lights"), fake.searches)
     }
 
     /** Whisper not loading says voice search isn't working; typing still does. */
