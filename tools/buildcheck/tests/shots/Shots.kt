@@ -425,6 +425,21 @@ class Shots {
         org.junit.Assert.assertEquals(a.getString(com.saicmotor.media.R.string.voice_nothing), box.hint.toString())
     }
 
+    /** Whisper's model (~190 MB) isn't kept once the app's behind another screen, Search left showing. */
+    @Test fun search_lets_go_of_whisper_behind_another_screen() {
+        nightMode(true)
+        val speech = FakeSpeech("")
+        Voice.microphone = FakeMicrophone(); Voice.music = FakeMusic(on = false); Voice.speech = speech
+        launch().apply { show(MainActivity.Destination.SEARCH) }
+        settle()
+        org.junit.Assert.assertFalse("kept while Search is showing", speech.released)
+        activity!!.pause().stop()
+        settle()
+        org.junit.Assert.assertTrue("let go of", speech.released)
+        activity!!.destroy()
+        activity = null
+    }
+
     /**
      * A name Whisper mishears is searched for as the library has it, and the
      * server's asked for each search once (1.0.24-pre2: "Bullet Form My

@@ -254,6 +254,19 @@ class MediaService : MediaBrowserServiceCompat() {
         private const val IGNORED_KEY_WAIT_MS = 500L
         /** …and on a volume key (it changes the volume within a few milliseconds when it does). */
         private const val IGNORED_VOLUME_KEY_WAIT_MS = 300L
+
+        /**
+         * The launcher has connected to this run of the app (its browse
+         * services, see LauncherProxyService), as it does when it starts.  It
+         * doesn't after an update: its connection ended with the old version
+         * and it never makes another, so until the head unit restarts it sends
+         * the wheel's keys to the old version's session, which is gone
+         * (1.0.24-pre11 in the car: "next" did nothing).  Its now-playing tile
+         * and the status bar keep showing the song from before, too.
+         */
+        @Volatile
+        var launcherConnected = false
+
         /** After a pause, how long the music's own sound can still be heard (so it isn't "another app"). */
         private const val OWN_SOUND_FADE_MS = 1_000L
         /** Start-up timing: the first song was partly downloaded (size unknown). */
@@ -471,12 +484,23 @@ class MediaService : MediaBrowserServiceCompat() {
         val ignored = --launcherKeysHeld != 0
         launcherKeysHeld = 0
         val held = longPressedKeys.remove(code) || longPress
-        if (!ignored || held) return
+        if (held) return
         when (code) {
-            SWC_CENTER, SWC_NEXT, SWC_PREV -> coverIgnoredKey(code)
-            SWC_VOL_UP, SWC_VOL_DOWN       -> coverIgnoredVolumeKey(code == SWC_VOL_UP)
+            SWC_CENTER, SWC_NEXT, SWC_PREV -> when {
+                ignored -> coverIgnoredKey(code, afterStar = true)
+                launcherHasOldSession() -> coverIgnoredKey(code, afterStar = false)
+            }
+            SWC_VOL_UP, SWC_VOL_DOWN -> if (ignored) coverIgnoredVolumeKey(code == SWC_VOL_UP)
         }
     }
+
+    /**
+     * The launcher sends the wheel's keys to the music, but to the session of
+     * the version before an update (see [launcherConnected]).  Only while the
+     * music has the speakers: the launcher's keys are the music's then (it
+     * follows whoever took them last), not the radio's or a video's.
+     */
+    private fun launcherHasOldSession() = !launcherConnected && mediaFocusRequest != null
 
     /** Turns the car's volume like the launcher does. */
     private val carVolume by lazy { CarVolume(this) }
@@ -541,14 +565,19 @@ class MediaService : MediaBrowserServiceCompat() {
         }
     }
 
-    /** Does what the launcher would have done with a wheel key it ignored. */
-    private fun coverIgnoredKey(code: Int) {
+    /**
+     * Does what the launcher would have done with a wheel key it ignored
+     * (after STAR) or sent to the session from before an update.
+     */
+    private fun coverIgnoredKey(code: Int, afterStar: Boolean) {
         val releasedAt = SystemClock.elapsedRealtime()
         serviceScope.launch {
             delay(IGNORED_KEY_WAIT_MS)
             if (lastTransportCommandAt >= releasedAt) return@launch           // it did act after all
             val name = when (code) { SWC_CENTER -> "centre"; SWC_NEXT -> "next"; else -> "previous" }
-            Log.i(KEY_TAG, "The launcher ignored the wheel's $name key (after a STAR press): doing it here")
+            if (afterStar) Log.i(KEY_TAG, "The launcher ignored the wheel's $name key (after a STAR press): doing it here")
+            else Log.i(KEY_TAG, "The wheel's $name key went to the app from before the update (the launcher " +
+                                "connects once, as it starts): doing it here")
             lastTransportCommandAt = SystemClock.elapsedRealtime()
             val other = wheelTarget()
             when {

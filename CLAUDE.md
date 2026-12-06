@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(60 service tests, 32 streaming tests, 3 for `LiveDownload`, 28 screenshot tests →
+(62 service tests, 32 streaming tests, 3 for `LiveDownload`, 29 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
 unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
 launcher, 7 of them with SmartTube too, skipped unless their APKs are
@@ -181,6 +181,13 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   more.  2 threads: the head unit's two Cortex-A72s; the four A35s only
   hold them up (2 threads encode about as fast as 6, and write the words
   faster).  In all 8.1 s → 3.2 s; 1.0.24-pre1 took 7.1 s on a 3.2 s search.
+  Android put one of the two threads on an A35, though: base took 5.2–5.5 s
+  in the car (-pre11), as whisper-cli did on an A72 and an A35 (5.0 s;
+  both A72s 3.2 s, both A35s 11.9 s).  So the thread running Whisper keeps
+  to the fastest cores, and the ones it starts inherit that
+  (`keep_to_fastest_cores` in `voice.c`, from each core's top speed).
+- Whisper's model is let go of (~190 MB) once Search isn't on screen
+  (`SearchFragment.onStop`), the app in the background included.
 - Told only a few seconds of sound, Whisper sometimes says what it heard
   again and again until it runs out of words (1.0.24-pre2: "Bullet for My
   Valentine, Bullet for My Valentine, …" in the box, and 4.2 s).  Only the
@@ -286,6 +293,23 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   via Glide if present (slow), else the `ALBUM_ART` bitmap; so the app sends
   only the bitmap + DISPLAY_ICON_URI.  Any state other than PLAYING (3) shows
   as paused, so buffering while playWhenReady is reported as PLAYING at speed 0.
+- **After an update** (or any install over adb): the launcher, the status
+  bar (SystemUI) and the EOL app get the app's session from its browse
+  services, connecting once, as they start (the launcher's
+  `MediaModel.connectToAllMbs`, the same in its `ModeManager`; the other two
+  log the same), with nothing for the connection ending (no
+  `onConnectionSuspended`), and an update ends it for good.  So
+  until the head unit restarts they hold the old version's session, which
+  is gone: the tile and the status bar keep the song from before the update
+  (`onSessionDestroyed` in their log at the next source change), and the
+  launcher sends the wheel's keys to it (`MediaSessionRecord: Remote
+  failure in next … DeadObjectException`).  Nothing in the app can make
+  them connect again, so the app does the wheel's centre, next and previous
+  keys itself while the launcher hasn't connected to this run of it
+  (`MediaService.launcherConnected`, set in `LauncherProxyService.onGetRoot`)
+  and the music has the speakers, if no command came from the launcher in
+  0.5 s (`coverIgnoredKey`, as after STAR).  Held keys (fast-forward) and
+  the tile stay as they are until the restart.
 - Other apps (YouTube) keep priority: external "play" is blocked while
   another session is playing.  This needs SmartTube's defaults: "Audio
   focus" on (else it doesn't take the speakers and the music plays on under

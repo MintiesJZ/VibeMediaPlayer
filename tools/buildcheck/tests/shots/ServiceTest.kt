@@ -51,6 +51,8 @@ class ServiceTest {
         cache.set(null, null)
         // Port 9 on this machine: refuses straight away, like no network.
         SubsonicSettings.save(app, SubsonicSettings.Config("http://127.0.0.1:9", "me", "secret"))
+        // The launcher connected as it started (it does, but for after an update).
+        MediaService.launcherConnected = true
     }
 
     // Helpers
@@ -975,6 +977,60 @@ class ServiceTest {
         val index = s.player().currentMediaItemIndex
         idle(700)
         assertEquals("not skipped twice", index, s.player().currentMediaItemIndex)
+    }
+
+    /**
+     * After an update the launcher still sends the wheel's keys to the old
+     * version's session, which is gone: it connects to the app once, as it
+     * starts (1.0.24-pre11 in the car: "next" did nothing).  The app does
+     * them, while the music has the speakers, until the launcher connects.
+     */
+    @Test
+    fun wheelKeysStillWorkAfterAnUpdate() {
+        MediaService.launcherConnected = false
+        savePlayingState()
+        val s = service()
+        s.onStartCommand(Intent(app, MediaService::class.java).setAction(MediaService.ACTION_RESUME_AFTER_UPDATE), 0, 1)
+        waitFor { s.player().mediaItemCount > 0 && s.player().playWhenReady }
+        val index = s.player().currentMediaItemIndex
+
+        wheelKey(300, true); wheelKey(300, false)
+        idle(700)
+        assertEquals("skipped by the app", index + 1, s.player().currentMediaItemIndex)
+        wheelKey(301, true); wheelKey(301, false)
+        idle(700)
+        assertFalse("paused by the app", s.player().playWhenReady)
+        wheelKey(301, true); wheelKey(301, false)
+        idle(700)
+        assertTrue("played by the app", s.player().playWhenReady)
+
+        // The launcher starting again connects to its browse services: the keys are its own.
+        Robolectric.buildService(com.saicmotor.media.mbs.Usb1MediaBrowserService::class.java).get()
+            .onGetRoot("com.saicmotor.launcher", 1000, null)
+        wheelKey(301, true); wheelKey(301, false)
+        idle(700)
+        assertTrue("left to the launcher", s.player().playWhenReady)
+    }
+
+    /** The radio takes the speakers after an update: the wheel's keys are its, not the music's. */
+    @Test
+    fun wheelKeysAfterAnUpdateAreLeftAloneOnceAnotherAppHasTheSpeakers() {
+        MediaService.launcherConnected = false
+        savePlayingState()
+        val s = service()
+        s.onStartCommand(Intent(app, MediaService::class.java).setAction(MediaService.ACTION_RESUME_AFTER_UPDATE), 0, 1)
+        waitFor { s.player().mediaItemCount > 0 && s.player().playWhenReady }
+        val focus = MediaService::class.java.getDeclaredField("mediaFocusListener").apply { isAccessible = true }
+            .get(s) as android.media.AudioManager.OnAudioFocusChangeListener
+        focus.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_LOSS)
+        looper.idle()
+        val index = s.player().currentMediaItemIndex
+
+        wheelKey(301, true); wheelKey(301, false)
+        wheelKey(300, true); wheelKey(300, false)
+        idle(700)
+        assertFalse("still paused under the radio", s.player().playWhenReady)
+        assertEquals("not skipped", index, s.player().currentMediaItemIndex)
     }
 
     /** The first volume press after STAR: the launcher drops it, so the app turns the volume itself. */

@@ -63,6 +63,7 @@ class WhisperSpeech(context: Context) : SpeechToText {
          * The head unit has two fast cores (Cortex-A72) and four slow ones
          * (A35).  Timed on it: 2 threads encode a clip about as fast as 6, and
          * write the words faster; the slow cores only hold the fast ones up.
+         * voice.c keeps Whisper to the fast ones (`keep_to_fastest_cores`).
          */
         private val THREADS = minOf(2, Runtime.getRuntime().availableProcessors())
     }

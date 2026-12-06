@@ -3,12 +3,18 @@
 // app/voice.gradle); what was said comes back as UTF-8 bytes, not a Java
 // string, as JNI's own strings are "modified" UTF-8.
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE     // sched_setaffinity, CPU_SET
+#endif
 #include <jni.h>
 #include <math.h>
+#include <sched.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
@@ -42,6 +48,43 @@ static void stop_repeats(struct whisper_context *ctx, struct whisper_state *stat
         int vocab = whisper_n_vocab(ctx);
         for (int t = 0; t < vocab; t++) if (t != eot) logits[t] = -INFINITY;
         return;
+    }
+}
+
+// Whisper's threads share out each step of the work, so one on a slow core
+// holds up the other.  The head unit has two fast cores (Cortex-A72) and four
+// slow ones (A35), and Android put one of the two threads on a slow one:
+// Whisper took 5.2-5.5 s in the car (1.0.24-pre11), and whisper-cli on the
+// head unit took 5.0 s on an A72 and an A35, 3.2 s on both A72s.  So the
+// thread that runs Whisper keeps to the fastest cores, and the threads
+// Whisper starts from it do too (they inherit it).
+static void keep_to_fastest_cores(void) {
+    static cpu_set_t fastest;
+    static int found = -1;     // how many; -1 until looked for
+    if (found < 0) {
+        long most = 0;
+        int cores = (int) sysconf(_SC_NPROCESSORS_CONF);
+        CPU_ZERO(&fastest);
+        for (int c = 0; c < cores && c < CPU_SETSIZE; c++) {
+            char path[96];
+            snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+            FILE *f = fopen(path, "r");
+            if (f == NULL) continue;
+            long khz = 0;
+            if (fscanf(f, "%ld", &khz) != 1) khz = 0;
+            fclose(f);
+            if (khz > most) {
+                most = khz;
+                CPU_ZERO(&fastest);
+            }
+            if (khz == most && khz > 0) CPU_SET(c, &fastest);
+        }
+        found = CPU_COUNT(&fastest);
+        __android_log_print(ANDROID_LOG_INFO, "CarMedia.Voice", "Voice search — Whisper keeps to the %d fastest of %d cores",
+                            found, cores);
+    }
+    if (found > 0 && sched_setaffinity(0, sizeof fastest, &fastest) != 0) {
+        __android_log_print(ANDROID_LOG_WARN, "CarMedia.Voice", "Voice search — couldn't keep Whisper to the fastest cores");
     }
 }
 
@@ -99,6 +142,7 @@ Java_com_saicmotor_media_voice_WhisperJni_transcribe(JNIEnv *env, jclass cls, jl
     jsize count = (*env)->GetArrayLength(env, samples);
     params.audio_ctx = audio_context(count);
     jfloat *pcm = (*env)->GetFloatArrayElements(env, samples, NULL);
+    keep_to_fastest_cores();
     struct timespec start, end;
     clock_gettime(CLOCK_MONOTONIC, &start);
     int failed = whisper_full(ctx, params, pcm, count);

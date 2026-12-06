@@ -19,7 +19,10 @@ import com.saicmotor.media.service.MediaService
  */
 abstract class LauncherProxyService : MediaBrowserServiceCompat() {
 
-    private companion object { const val TAG = "CarMedia.Launcher" }
+    private companion object {
+        const val TAG = "CarMedia.Launcher"
+        const val LAUNCHER = "com.saicmotor.launcher"
+    }
 
     private lateinit var mediaBrowser: MediaBrowserCompat
     /** Which of the launcher's services this is, for the log. */
@@ -69,6 +72,8 @@ abstract class LauncherProxyService : MediaBrowserServiceCompat() {
         }
         Log.i(TAG, "${javaClass.simpleName}: browse connection from $clientPackageName (uid $clientUid), " +
                    "session ready=${sessionToken != null}")
+        // Its tile and its wheel keys get this run's session from here.
+        if (clientPackageName == LAUNCHER) MediaService.launcherConnected = true
         return BrowserRoot(MediaService.ONLINE_ROOT, null)
     }
 

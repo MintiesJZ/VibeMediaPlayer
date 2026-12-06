@@ -209,6 +209,8 @@ class LauncherWheelTest {
         })
         ourSession = SessionBridge(app, field(s, "session")!!, "com.saicmotor.media")
         set("mCurrentController", ourSession.controller)
+        // It got that session from the app's browse services, as it does when it starts.
+        MediaService.launcherConnected = true
         val workHandler = code.loadClass("com.saicmotor.launcher.model.ModeManager\$WorkHandler")
             .getDeclaredConstructor(mm.javaClass, Looper::class.java).apply { isAccessible = true }
         set("mHandler", workHandler.newInstance(mm, Looper.getMainLooper()))
