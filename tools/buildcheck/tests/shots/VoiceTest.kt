@@ -3,6 +3,8 @@ package shots
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.saicmotor.media.data.Library
 import com.saicmotor.media.subsonic.SubsonicException
+import com.saicmotor.media.subsonic.SubsonicResults
+import com.saicmotor.media.subsonic.SubsonicSong
 import com.saicmotor.media.voice.CarMicrophone
 import com.saicmotor.media.voice.Clip
 import com.saicmotor.media.voice.EndPointer
@@ -51,6 +53,16 @@ class VoiceTest {
         assertEquals("Kestrel Lights", VoiceText.search("Play. Kestrel Lights."))
         assertEquals("Night Freight", VoiceText.search("Please, play: Night Freight"))
         assertEquals("Kestrel Lights", VoiceText.search("Play, Kestrel Lights, Play, Kestrel Lights,"))
+    }
+
+    /** 1.0.24-pre8 in the car: "• Slipknot" in the box. */
+    @Test
+    fun whatWhisperPutsAroundTheWordsIsntPartOfTheSearch() {
+        assertEquals("Kestrel Lights", VoiceText.search("• Kestrel Lights"))
+        assertEquals("Kestrel Lights", VoiceText.search(" - Kestrel Lights."))
+        assertEquals("Kestrel Lights", VoiceText.search("♪ Play Kestrel Lights ♪"))
+        assertEquals("", VoiceText.search("• Thank you."))
+        assertEquals(listOf("Tide Tables", "Harbour Lights"), VoiceText.byParts("• Tide Tables by Harbour Lights •"))
     }
 
     /** 1.0.24-pre2 in the car: "Bullet for My Valentine, Bullet for My Valentine, …" in the box. */
@@ -116,6 +128,36 @@ class VoiceTest {
         // The server not answering is left to the search page to show.
         library.failWith = SubsonicException(SubsonicException.Kind.NETWORK, "no connection")
         assertNull(lookUp("Harbor Lights").found)
+    }
+
+    /**
+     * 1.0.24-pre8 in the car: "Wait and Bleed by Slipknot" found the artist, not
+     * the song: heard as "Weight and Bleed", three letters out of twelve, and
+     * the server sends only 50 of an artist's songs.
+     */
+    @Test
+    fun theArtistsOwnSongIsFoundFurtherOutAndByItsWords() {
+        val names = listOf("Wait and Wade", "Mile Markers")
+        assertNull(VoiceText.closest("Weight and Wade", names))
+        assertEquals("Wait and Wade", VoiceText.closest("Weight and Wade", names, 3))
+        assertEquals(listOf("weight", "wade"), VoiceText.longWords("Weight and Wade, wade"))
+        assertTrue(VoiceText.isBy("Harbour Lights feat. Kestrel", "Harbour Lights"))
+        assertFalse(VoiceText.isBy("Kestrel", "Harbour Lights"))
+        assertFalse(VoiceText.isBy(null, "Harbour Lights"))
+
+        fun song(title: String, artist: String) = SubsonicSong("s-$title", title, artist, "Tide Tables", 200_000, null)
+        val library = FakeLibrary().apply {
+            finds = { it in setOf("Harbour Lights", "Wait and Wade") }
+            // The song isn't among what the artist's name finds, only by its words.
+            results = { if (it == "wade") SubsonicResults(emptyList(), emptyList(),
+                listOf(song("Wade In", "Kestrel"), song("Wait and Wade", "Harbour Lights"))) else null }
+        }
+        Library.source = library
+        Library.clearCache()
+        val found = runBlocking { Voice.lookUp("Weight and Wade by Harbour Lights") }
+        assertEquals("Wait and Wade" to Voice.How.PART_OF_IT, found.query to found.how)
+        assertEquals(listOf("Weight and Wade by Harbour Lights", "Weight and Wade", "Harbour Lights",
+            "weight", "wade", "Wait and Wade"), library.searches)
     }
 
     /** 1.0.24-pre6 in the car: "Slip not" found the one album with "not" in it, not the artist. */

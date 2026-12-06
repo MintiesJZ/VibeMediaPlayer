@@ -91,6 +91,8 @@ object Sample {
 class FakeLibrary(var configured: Boolean = true, var failWith: SubsonicException? = null) : LibrarySource {
     /** The searches the server finds something for (null: all of them). */
     var finds: ((String) -> Boolean)? = null
+    /** What the server finds for a search, where it isn't the samples (null). */
+    var results: ((String) -> SubsonicResults?)? = null
     /** Every search asked for, in order. */
     val searches = mutableListOf<String>()
     override val isConfigured get() = configured
@@ -115,7 +117,9 @@ class FakeLibrary(var configured: Boolean = true, var failWith: SubsonicExceptio
     override fun genreAlbums(genre: String) = answer { Sample.albums.take(13) }
     override fun search(query: String) = answer {
         searches += query
-        if (finds?.invoke(query) == false) SubsonicResults(emptyList(), emptyList(), emptyList())
+        val given = results?.invoke(query)
+        if (given != null) given
+        else if (finds?.invoke(query) == false) SubsonicResults(emptyList(), emptyList(), emptyList())
         else SubsonicResults(Sample.artists.take(4), Sample.albums.drop(4).take(8), (0 until 6).flatMap { Sample.songs(it * 2, 2) })
     }
     override fun ping() = answer { SubsonicServerInfo("navidrome", "0.53.3") }

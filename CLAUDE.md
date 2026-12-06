@@ -68,7 +68,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
 (60 service tests, 32 streaming tests, 3 for `LiveDownload`, 28 screenshot tests →
-`tools/buildcheck/app/build/shots`, 17 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
+`tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
 unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
 launcher, 7 of them with SmartTube too, skipped unless their APKs are
 given: `tools/firmware/README.md`).
@@ -169,8 +169,9 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   pressed on and off: "WTF").  Whisper's model loads while you speak; it's
   told the library's most played and newest artists and albums as a hint
   (`Voice.hint`), and what it heard is tidied into the search
-  (`VoiceText.search`: noises, "play …", and what Whisper "hears" in
-  silence, "Thank you." and the like).
+  (`VoiceText.search`: noises, "play …", what Whisper "hears" in
+  silence, "Thank you." and the like, and anything but letters and numbers
+  at either end: base puts "•" before a name, 1.0.24-pre8).
 - Speed (timed on the head unit with whisper.cpp's own whisper-cli, a 3.5 s
   clip): Whisper's encoder works on 30 s of sound however short the clip, so
   it's told the clip's length (`audio_context` in `voice.c`, 384 frames =
@@ -199,7 +200,11 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   the album or song, as said or as the library names it; else the artist
   as the library names them, and of what the server finds for them, the
   album or song closest to what was said (1.0.24-pre5: "… by a Slipknot",
-  the song misheard), or else the artist.  What was heard finding
+  the song misheard), or else the artist.  Of the artist's own, a title
+  about one letter in three out still counts (-pre8: "Weight and Bleed"),
+  and if none the server sends for the artist's name is that close (it
+  sends 50 songs at most), it looks among theirs that the longer words said
+  find.  What was heard finding
   something, but nothing by that name, is the same: "Slip not" (-pre6, for
   "Slipknot") found the one album with "not" in it.  What that found is shown without asking the server again
   (`heardFound`).  Typed searches are left as typed.

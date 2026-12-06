@@ -79,7 +79,7 @@ object Voice {
             val artist = closest(who, names) ?: who
             val theirs = find(artist)
             if (theirs != null && theirs.hasAny()) {
-                val title = closest(what, theirs.albums.map { it.name } + theirs.songs.map { it.title })
+                val title = closest(what, theirs.titles(), OWN_TITLES) ?: closest(what, theirsByWord(what, artist), OWN_TITLES)
                 val found = title?.let { find(it) }
                 if (title != null && found != null && found.hasAny()) return Search(title, found, How.PART_OF_IT)
                 return Search(artist, theirs, How.PART_OF_IT)
@@ -91,8 +91,27 @@ object Voice {
         return Search(heard, asHeard, How.AS_HEARD)
     }
 
-    private suspend fun closest(said: String, names: List<String>) =
-        withContext(Library.io) { VoiceText.closest(said, names) }
+    /**
+     * Of the artist's own albums and songs, a title further out is still the
+     * one meant: about one letter in three (1.0.24-pre8: "Weight and Bleed").
+     */
+    private const val OWN_TITLES = 3
+
+    private suspend fun closest(said: String, names: List<String>, oneIn: Int = 5) =
+        withContext(Library.io) { VoiceText.closest(said, names, oneIn) }
+
+    /**
+     * The artist's albums and songs with one of the longer words of [said] in
+     * them: the server sends only 50 songs for the artist's name.
+     */
+    private suspend fun theirsByWord(said: String, artist: String): List<String> =
+        VoiceText.longWords(said).flatMap { word ->
+            val found = find(word) ?: return@flatMap emptyList()
+            found.albums.filter { VoiceText.isBy(it.artist, artist) }.map { it.name } +
+                found.songs.filter { VoiceText.isBy(it.artist, artist) }.map { it.title }
+        }
+
+    private fun SubsonicResults.titles() = albums.map { it.name } + songs.map { it.title }
 
     private fun SubsonicResults.hasAny() = artists.isNotEmpty() || albums.isNotEmpty() || songs.isNotEmpty()
 
@@ -153,15 +172,19 @@ object VoiceText {
     private val noises = Regex("""\[[^\]]*]|\([^)]*\)|\*[^*]*\*""")
     /** What Whisper makes of a clip with no words in it. */
     private val silence = setOf("you", "thank you", "thanks for watching", "thank you for watching", "bye")
-    private const val EDGES = ".,!?;:\"“”‘’ "
+    /**
+     * Stops, quotes, and whatever else Whisper puts either side of the words:
+     * the base model put a "•" before "Slipknot" (1.0.24-pre8).
+     */
+    private fun String.edgesOff() = trim { !it.isLetterOrDigit() }
     /** Where Whisper ends a name and may start it again: "Daft Punk, Daft Punk". */
     private val end = Regex("""[,.;!?](?=\s|$)""")
     private val notWord = Regex("""[^\p{L}\p{N}']+""")
 
     fun search(heard: String): String {
-        val words = once(noises.replace(heard, " ").replace(Regex("""\s+"""), " ").trim { it in EDGES })
+        val words = once(noises.replace(heard, " ").replace(Regex("""\s+"""), " ").edgesOff())
         if (words.lowercase() in silence) return ""
-        return once(lead.replace(words, "").trim { it in EDGES })
+        return once(lead.replace(words, "").edgesOff())
     }
 
     /**
@@ -202,23 +225,23 @@ object VoiceText {
     /** "Tide Tables by Harbour Lights": the album, then the artist.  None without a "by". */
     fun byParts(heard: String): List<String> {
         val parts = by.find(heard)?.groupValues?.drop(1) ?: return emptyList()
-        return parts.map { it.trim { c -> c in EDGES } }.filter(String::isNotEmpty)
+        return parts.map { it.edgesOff() }.filter(String::isNotEmpty)
     }
 
     /**
      * The one of [names] that [heard] is closest to, if it's no more than about
-     * one letter in five out, spaces aside ("Harbor Lights" for "Harbour
-     * Lights", "Ivy and the Gravel Road" for "Ivy & the Gravel Road", "Slipk
-     * Noth" for "Slipknot"): Whisper mishearing a name.  Null if none is that
-     * close.
+     * one letter in five ([oneIn]) out, spaces aside ("Harbor Lights" for
+     * "Harbour Lights", "Ivy and the Gravel Road" for "Ivy & the Gravel Road",
+     * "Slipk Noth" for "Slipknot"): Whisper mishearing a name.  Null if none
+     * is that close.
      */
-    fun closest(heard: String, names: List<String>): String? {
+    fun closest(heard: String, names: List<String>, oneIn: Int = 5): String? {
         val said = letters(heard)
         var best: String? = null
         var least = Int.MAX_VALUE
         for (name in names) {
             val known = letters(name)
-            val allowed = maxOf(said.length, known.length) / 5
+            val allowed = maxOf(said.length, known.length) / oneIn
             if (known.isEmpty() || abs(known.length - said.length) > allowed) continue
             val out = lettersOut(said, known)
             if (out <= allowed && out < least) {
@@ -228,6 +251,12 @@ object VoiceText {
         }
         return best
     }
+
+    /** The two longest words of [said], of four letters or more: to look a misheard title up by. */
+    fun longWords(said: String) = wordsOf(said).filter { it.length >= 4 }.distinct().sortedByDescending { it.length }.take(2)
+
+    /** [by] is [artist], or has them in it ("Harbour Lights feat. Kestrel"). */
+    fun isBy(by: String?, artist: String) = by != null && letters(artist).let { it.isNotEmpty() && it in letters(by) }
 
     /** [a] and [b] are the same name, case, spaces and stops aside. */
     fun sameName(a: String, b: String) = letters(a) == letters(b)
