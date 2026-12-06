@@ -57,7 +57,17 @@ object Voice {
      */
     suspend fun lookUp(heard: String): Search {
         val asHeard = find(heard) ?: return Search(heard, null, How.AS_HEARD)
-        if (asHeard.hasAny()) return Search(heard, asHeard, How.AS_HEARD)
+        if (asHeard.hasAny()) {
+            // Found by name, or by part of one: "Slip not" (-pre6, for "Slipknot")
+            // finds the one album with "not" in it.  An artist it's a letter or
+            // so out from is what was meant.
+            if (asHeard.names().any { VoiceText.sameName(it, heard) }) return Search(heard, asHeard, How.AS_HEARD)
+            val name = closest(heard, names())
+            if (name == null || VoiceText.sameName(name, heard)) return Search(heard, asHeard, How.AS_HEARD)
+            val found = find(name)
+            if (found != null && found.hasAny()) return Search(name, found, How.CLOSEST_NAME)
+            return Search(heard, asHeard, How.AS_HEARD)
+        }
         val names = names()
         val parts = VoiceText.byParts(heard)
         if (parts.size == 2) {
@@ -85,6 +95,8 @@ object Voice {
         withContext(Library.io) { VoiceText.closest(said, names) }
 
     private fun SubsonicResults.hasAny() = artists.isNotEmpty() || albums.isNotEmpty() || songs.isNotEmpty()
+
+    private fun SubsonicResults.names() = artists.map { it.name } + albums.map { it.name } + songs.map { it.title }
 
     private suspend fun find(query: String): SubsonicResults? = orNull { Library.load { search(query) } }
 
@@ -216,6 +228,9 @@ object VoiceText {
         }
         return best
     }
+
+    /** [a] and [b] are the same name, case, spaces and stops aside. */
+    fun sameName(a: String, b: String) = letters(a) == letters(b)
 
     /** Letters to change, add or take away to make [a] into [b]. */
     private fun lettersOut(a: String, b: String): Int {

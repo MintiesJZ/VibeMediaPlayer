@@ -68,7 +68,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
 (60 service tests, 32 streaming tests, 3 for `LiveDownload`, 28 screenshot tests →
-`tools/buildcheck/app/build/shots`, 16 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
+`tools/buildcheck/app/build/shots`, 17 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
 unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
 launcher, 7 of them with SmartTube too, skipped unless their APKs are
 given: `tools/firmware/README.md`).
@@ -193,7 +193,9 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   the album or song, as said or as the library names it; else the artist
   as the library names them, and of what the server finds for them, the
   album or song closest to what was said (1.0.24-pre5: "… by a Slipknot",
-  the song misheard), or else the artist.  What that found is shown without asking the server again
+  the song misheard), or else the artist.  What was heard finding
+  something, but nothing by that name, is the same: "Slip not" (-pre6, for
+  "Slipknot") found the one album with "not" in it.  What that found is shown without asking the server again
   (`heardFound`).  Typed searches are left as typed.
 - The log says how long it took, never what was said (tag `CarMedia.Voice`):
   the model loading, the wait for it and for the library's names, Whisper

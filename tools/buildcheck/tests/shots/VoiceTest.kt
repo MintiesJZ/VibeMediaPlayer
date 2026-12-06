@@ -118,6 +118,17 @@ class VoiceTest {
         assertNull(lookUp("Harbor Lights").found)
     }
 
+    /** 1.0.24-pre6 in the car: "Slip not" found the one album with "not" in it, not the artist. */
+    @Test
+    fun foundButNotByNameIsTheArtistItsCloseTo() {
+        Library.source = FakeLibrary()   // finds something for any search
+        Library.clearCache()
+        fun searched(heard: String) = runBlocking { Voice.lookUp(heard) }.let { it.query to it.how }
+        assertEquals("Night Freight" to Voice.How.CLOSEST_NAME, searched("Night Fright"))
+        assertEquals("Pier Lights" to Voice.How.AS_HEARD, searched("Pier Lights"))
+        assertEquals("Lights" to Voice.How.AS_HEARD, searched("Lights"))
+    }
+
     @Test
     fun whisperHearingSilenceIsNothing() {
         for (quiet in listOf("", " ", "[BLANK_AUDIO]", "(music)", "Thank you.", " you", "Thanks for watching!"))
