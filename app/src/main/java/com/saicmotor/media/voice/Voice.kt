@@ -71,12 +71,37 @@ object VoiceText {
     /** What Whisper makes of a clip with no words in it. */
     private val silence = setOf("you", "thank you", "thanks for watching", "thank you for watching", "bye")
     private const val EDGES = ".,!?;:\"“”‘’ "
+    /** Where Whisper ends a name and may start it again: "Daft Punk, Daft Punk". */
+    private val end = Regex("""[,.;!?](?=\s|$)""")
+    private val notWord = Regex("""[^\p{L}\p{N}']+""")
 
     fun search(heard: String): String {
-        val words = noises.replace(heard, " ").replace(Regex("""\s+"""), " ").trim { it in EDGES }
+        val words = once(noises.replace(heard, " ").replace(Regex("""\s+"""), " ").trim { it in EDGES })
         if (words.lowercase() in silence) return ""
-        return lead.replace(words, "").trim { it in EDGES }
+        return once(lead.replace(words, "").trim { it in EDGES })
     }
+
+    /**
+     * What was said, the first time only: told only a few seconds of sound,
+     * Whisper sometimes says it again ("Bullet for My Valentine, Bullet for My
+     * Valentine, …", 1.0.24-pre2), the last time perhaps cut short.  A name
+     * that repeats a word itself ("Duran Duran") has no stop in between.
+     */
+    private fun once(words: String): String {
+        val all = wordsOf(words)
+        for (stop in end.findAll(words)) {
+            val first = words.substring(0, stop.range.first).trim()
+            val one = wordsOf(first)
+            if (one.isEmpty() || all.size <= one.size) continue
+            val again = all.indices.all { i ->
+                all[i] == one[i % one.size] || (i == all.lastIndex && one[i % one.size].startsWith(all[i]))
+            }
+            if (again) return first
+        }
+        return words
+    }
+
+    private fun wordsOf(text: String) = text.lowercase().split(notWord).filter(String::isNotEmpty)
 
     /** [names] as Whisper's prompt: each once, in order, as many as fit. */
     fun hint(names: List<String?>): String {

@@ -4,6 +4,7 @@
 // string, as JNI's own strings are "modified" UTF-8.
 
 #include <jni.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,26 @@ static int audio_context(jsize samples) {
     frames = (frames + 63) / 64 * 64;
     if (frames < 384) frames = 384;
     return frames >= 1500 ? 0 : frames;
+}
+
+// Told only a few seconds of sound, Whisper sometimes says what it heard again
+// and again, "Daft Punk, Daft Punk, …", until it runs out of words: seconds on
+// the head unit, and the box full of it (1.0.24-pre2).  So once the words start
+// over (the last few tokens the same as the ones before them), nothing but the
+// end may come next.  VoiceText.search keeps the first time.
+static void stop_repeats(struct whisper_context *ctx, struct whisper_state *state,
+                         const whisper_token_data *tokens, int n_tokens, float *logits, void *user) {
+    (void) state;
+    (void) user;
+    for (int k = 1; 2 * k <= n_tokens; k++) {
+        int same = 1;
+        for (int i = 0; i < k && same; i++) same = tokens[n_tokens - 1 - i].id == tokens[n_tokens - 1 - k - i].id;
+        if (!same) continue;
+        whisper_token eot = whisper_token_eot(ctx);
+        int vocab = whisper_n_vocab(ctx);
+        for (int t = 0; t < vocab; t++) if (t != eot) logits[t] = -INFINITY;
+        return;
+    }
 }
 
 JNIEXPORT jlong JNICALL
@@ -66,6 +87,7 @@ Java_com_saicmotor_media_voice_WhisperJni_transcribe(JNIEnv *env, jclass cls, jl
     params.temperature_inc  = 0.0f;
     params.suppress_blank   = true;
     params.suppress_nst     = true;
+    params.logits_filter_callback = stop_repeats;
     params.print_progress   = false;
     params.print_realtime   = false;
     params.print_special    = false;

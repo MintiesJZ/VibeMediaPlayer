@@ -68,7 +68,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
 (60 service tests, 32 streaming tests, 3 for `LiveDownload`, 27 screenshot tests →
-`tools/buildcheck/app/build/shots`, 9 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
+`tools/buildcheck/app/build/shots`, 12 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
 unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
 launcher, 7 of them with SmartTube too, skipped unless their APKs are
 given: `tools/firmware/README.md`).
@@ -174,6 +174,14 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   more.  2 threads: the head unit's two Cortex-A72s; the four A35s only
   hold them up (2 threads encode about as fast as 6, and write the words
   faster).  In all 8.1 s → 3.2 s; 1.0.24-pre1 took 7.1 s on a 3.2 s search.
+- Told only a few seconds of sound, Whisper sometimes says what it heard
+  again and again until it runs out of words (1.0.24-pre2: "Bullet for My
+  Valentine, Bullet for My Valentine, …" in the box, and 4.2 s).  Only the
+  whole 30 s never did it, in 28 spoken clips on the PC; every shorter
+  context did sometimes, and more often with the hint.  So Whisper is
+  stopped once its words start over (`stop_repeats` in `voice.c`: the last
+  few tokens the same as the ones before them) and `VoiceText.search`
+  keeps the first time (`once`).
 - The log says how long it took, never what was said (tag `CarMedia.Voice`):
   the model loading, the wait for it and for the library's names, Whisper
   itself (threads, frames), and in all.

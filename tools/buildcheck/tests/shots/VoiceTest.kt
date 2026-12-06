@@ -40,6 +40,20 @@ class VoiceTest {
         assertEquals("a word on its own isn't taken for \"play\"", "Play", VoiceText.search("Play."))
     }
 
+    /** 1.0.24-pre2 in the car: "Bullet for My Valentine, Bullet for My Valentine, …" in the box. */
+    @Test
+    fun whatWhisperSaysAgainIsSearchedForOnce() {
+        assertEquals("Kestrel Lights", VoiceText.search(" Kestrel Lights, Kestrel Lights,"))
+        assertEquals("Kestrel Lights", VoiceText.search("Kestrel Lights. Kestrel Lights. Kestrel Lights. Kestrel Li"))
+        assertEquals("Kestrel Lights", VoiceText.search("Play Kestrel Lights, Play Kestrel Lights,"))
+        assertEquals("Kestrel Lights", VoiceText.search("Play Kestrel Lights, Kestrel Lights, Kestrel"))
+        assertEquals("", VoiceText.search("Thank you. Thank you."))
+        // A name that says something twice is kept as it is.
+        assertEquals("Duran Duran", VoiceText.search("Duran Duran."))
+        assertEquals("Love, Love Me Do", VoiceText.search("Love, Love Me Do."))
+        assertEquals("Cold Coffee, Warm Hands", VoiceText.search("Cold Coffee, Warm Hands."))
+    }
+
     @Test
     fun whisperHearingSilenceIsNothing() {
         for (quiet in listOf("", " ", "[BLANK_AUDIO]", "(music)", "Thank you.", " you", "Thanks for watching!"))
