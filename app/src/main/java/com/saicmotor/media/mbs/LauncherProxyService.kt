@@ -6,6 +6,7 @@ import android.support.v4.media.MediaBrowserCompat
 import android.util.Log
 import androidx.media.MediaBrowserServiceCompat
 import com.saicmotor.media.service.MediaService
+import com.saicmotor.media.service.SecondName
 
 /**
  * Browse endpoint for the SAIC launcher.
@@ -74,6 +75,7 @@ abstract class LauncherProxyService : MediaBrowserServiceCompat() {
                    "session ready=${sessionToken != null}")
         // Its tile and its wheel keys get this run's session from here.
         if (clientPackageName == LAUNCHER) MediaService.launcherConnected = true
+        if (clientPackageName == SecondName.MG4DASH) MediaService.onMg4DashConnected?.invoke()
         return BrowserRoot(MediaService.ONLINE_ROOT, null)
     }
 

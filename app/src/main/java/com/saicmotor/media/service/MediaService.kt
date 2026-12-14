@@ -267,6 +267,9 @@ class MediaService : MediaBrowserServiceCompat() {
         @Volatile
         var launcherConnected = false
 
+        /** Set while the service runs: MG4Dash has (re)started and connected (see [SecondName]). */
+        internal var onMg4DashConnected: (() -> Unit)? = null
+
         /** After a pause, how long the music's own sound can still be heard (so it isn't "another app"). */
         private const val OWN_SOUND_FADE_MS = 1_000L
         /** Start-up timing: the first song was partly downloaded (size unknown). */
@@ -647,6 +650,8 @@ class MediaService : MediaBrowserServiceCompat() {
     // a Bundle with key_car_source_type: the value the launcher reads to
     // decide which of its internal MediaController references to bind to.
     private var mediaFocusRequest: AudioFocusRequest? = null
+    /** The AudioManager it was asked through: only that one can give it up. */
+    private var mediaFocusAudio: AudioManager? = null
 
     /** True if we paused on a transient focus loss and should resume on AUDIOFOCUS_GAIN. */
     private var pausedByFocusLoss = false
@@ -659,7 +664,23 @@ class MediaService : MediaBrowserServiceCompat() {
     private var yieldedToOtherApp = false
     private var yieldedAt = 0L
 
-    private val mediaFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+    /**
+     * Hears what becomes of one request for the speakers.  With MG4Dash there
+     * are two in a row, and the second takes the speakers from the first
+     * ([takeSecondName]): only what the latest is told counts.
+     */
+    private inner class FocusListener : AudioManager.OnAudioFocusChangeListener {
+        override fun onAudioFocusChange(change: Int) {
+            if (this === focusListener) speakersChanged(change)
+        }
+    }
+
+    /** For requests under the app's own name. */
+    private val mediaFocusListener = FocusListener()
+    /** The latest request's. */
+    private var focusListener = mediaFocusListener
+
+    private fun speakersChanged(change: Int) {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 focusAway = false
@@ -735,18 +756,17 @@ class MediaService : MediaBrowserServiceCompat() {
         // then ask again, so play pressed during a call is refused by the
         // car rather than played over it.
         if (mediaFocusRequest != null && !focusAway) return true
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(buildMediaAudioAttributes())
-            .setOnAudioFocusChangeListener(mediaFocusListener)
-            .build()
-        val granted = getSystemService(AudioManager::class.java)
-            .requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return askForTheSpeakers()
+    }
+
+    private fun askForTheSpeakers(): Boolean {
+        val granted = ask(getSystemService(AudioManager::class.java), mediaFocusListener)
         if (granted) {
-            mediaFocusRequest = request
             yieldedToOtherApp = false
             focusAway = false
             pausedByFocusLoss = false
             claimMediaKeys("audio focus granted")
+            if (SecondName.needed(this)) takeSecondName()
         } else {
             // e.g. during a phone call.  Don't keep the dead request around,
             // or the next attempt would wrongly short-circuit to "granted".
@@ -754,6 +774,49 @@ class MediaService : MediaBrowserServiceCompat() {
             Log.i(TAG, "Audio focus refused")
         }
         return granted
+    }
+
+    /** One request for the speakers; if it's refused, the one before still stands. */
+    private fun ask(audio: AudioManager, listener: FocusListener): Boolean {
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(buildMediaAudioAttributes())
+            .setOnAudioFocusChangeListener(listener)
+            .build()
+        if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        mediaFocusRequest = request
+        mediaFocusAudio   = audio
+        focusListener     = listener
+        return true
+    }
+
+    private val secondNameAudio by lazy { SecondName.audioManager(this) }
+
+    /**
+     * With MG4Dash as the home screen, asks for the speakers again under a
+     * second name, straight after our own: MG4Dash takes our own for the
+     * car's USB player and puts the radio on if there's no USB stick (see
+     * [SecondName]).  Our own still goes first, so the launcher has us as its
+     * source and sends us the wheel's keys.
+     */
+    private fun takeSecondName() {
+        val audio = secondNameAudio ?: return
+        val taken = try {
+            // A listener of its own each time: the one before is told it
+            // lost the speakers, after this one has them.
+            ask(audio, FocusListener())
+        } catch (e: SecurityException) {
+            false
+        }
+        Log.i(TAG, "MG4Dash is running: asked for the speakers as \"${SecondName.NAME}\" too " +
+                   if (taken) "(granted)" else "(refused)")
+    }
+
+    /**
+     * MG4Dash (re)started while we have the speakers: it only hears of
+     * requests made from now on, and takes us for the USB player until then.
+     */
+    private fun mg4DashConnected() {
+        if (mediaFocusRequest != null && !focusAway) askForTheSpeakers()
     }
 
     /**
@@ -850,6 +913,7 @@ class MediaService : MediaBrowserServiceCompat() {
 
         // So the launcher brings us back when the car starts, not the radio.
         SaicModeBridge.reportAvailable(this)
+        onMg4DashConnected = ::mg4DashConnected
 
         startTicker()
         startDownloader()
@@ -1000,7 +1064,8 @@ class MediaService : MediaBrowserServiceCompat() {
         try { unregisterReceiver(hardKeyReceiver) } catch (_: Exception) {}
         try { contentResolver.unregisterContentObserver(volumeObserver) } catch (_: Exception) {}
         carVolume.disconnect()
-        mediaFocusRequest?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
+        onMg4DashConnected = null
+        mediaFocusRequest?.let { mediaFocusAudio?.abandonAudioFocusRequest(it) }
         mediaFocusRequest = null
         session.release()
         player.release()

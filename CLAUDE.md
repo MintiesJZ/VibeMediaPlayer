@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(62 service tests, 32 streaming tests, 3 for `LiveDownload`, 29 screenshot tests →
+(65 service tests, 32 streaming tests, 3 for `LiveDownload`, 29 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
 unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
 launcher, 7 of them with SmartTube too, skipped unless their APKs are
@@ -408,6 +408,39 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   In a logcat: `LAU.EvBatteryView: onChargePercentChange: percent: 98,range=-1,…`
   is orange, `range=0` green; `[CarAdapterSettingManager]
   ID_IMCU_VEHICLE_ELECTRIC_RANGE_DSP_CMD = 0` is the signal being heard.
+
+## MG4Dash
+
+MG4Dash (Skittle6938/MG4Dash, package `app.mg4dash`, the system user too) is
+another home screen.  The SAIC launcher stays, as a service: it still brings
+the source back at start-up and handles the wheel.  From MG4Dash's code
+(`media/MediaHub.kt`, 1.9.0 – 1.9.2-beta8):
+
+- It follows the source by the app name and `key_car_source_type` of the
+  latest request for the speakers (SAIC's `registerAudioSourceChange`), and
+  takes `com.saicmotor.media` for the car's USB player.  That counts as there
+  only while a USB stick is mounted; a source gone for 1 s is replaced,
+  nearly always by the radio, whatever its settings.  So up to 1.0.24 the
+  music gave way to the radio unless a stick was in (in the car: with a
+  stick in, it's fine).  Only the four sources it knows by name can be
+  "gone".
+- So while its process runs, the speakers are asked for twice in a row
+  (`takeSecondName`, `SecondName`): under our own name, for the launcher,
+  which sends the wheel's keys to the app that had the speakers last of
+  those it knows; then as `android` (a name has to belong to the user
+  asking), with the same source type (MG4Dash passes over requests without
+  one).  Each request has its own listener, and only the latest one's counts:
+  the first is told it lost the speakers to the second.
+- It only hears of requests made after it starts, and takes us for the USB
+  player from the car's last source until then: when it connects to
+  `Usb1MediaBrowserService` the speakers are asked for again.
+- It leaves every other `com.saicmotor.*` app out of its source menu, so
+  without a stick the music isn't in it: after the radio, it's played again
+  from the app.  Its "Source at startup" has to be "Same as the car":
+  "Automatic" looks for its USB source, then takes the radio.
+- Choosing Bluetooth in it sends us "switch source" (32769) with type 2 (the
+  stock media app plays the phone's music too), which plays our music.  Not
+  handled.
 
 ## Navidrome
 
