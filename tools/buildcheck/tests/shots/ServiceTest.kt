@@ -441,6 +441,24 @@ class ServiceTest {
     }
 
     /**
+     * The launcher finds the app's service by asking for any service in the
+     * package and taking the first: Android lists them in manifest order.  It
+     * must be MediaService, or the launcher's commands (the start-up restore,
+     * "switch source") go elsewhere.
+     */
+    @Test
+    fun mediaServiceIsTheFirstServiceInTheManifest() {
+        val manifest = java.io.File(System.getProperty("app.manifest")!!)
+        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(manifest)
+        val services = doc.getElementsByTagName("service")
+        val first = (0 until services.length).map { services.item(it) as org.w3c.dom.Element }
+            .first { it.getElementsByTagName("intent-filter").length > 0 }
+            .getAttributeNS("http://schemas.android.com/apk/res/android", "name")
+        assertEquals(MediaService::class.java.name, if (first.startsWith(".")) app.packageName + first else first)
+    }
+
+    /**
      * Nothing is read ahead of the launcher asking, so it's the server and
      * login as they are then that the queue is made for; and a song saved
      * without its queue (it isn't in it) doesn't start one: the queue
@@ -551,7 +569,6 @@ class ServiceTest {
     /**
      * The launcher asked what we can play but brought back another source
      * (the radio, paused as the car left it): the music stays quiet.
-     * (LauncherStartupTest does it with the launcher's code.)
      */
     @Test
     fun bootFallbackLeavesAnotherSourceTheLauncherBroughtBack() {
@@ -1251,8 +1268,7 @@ class ServiceTest {
     /**
      * The launcher's "play" for the centre key is acted on at once (it decides
      * play or pause by the state it sees, so a quick second press then pauses),
-     * and a volume press just after a pause doesn't play.  (LauncherWheelTest
-     * does the same with the launcher's own code.)
+     * and a volume press just after a pause doesn't play.
      */
     @Test
     fun centreKeyPlaysAtOnceAndVolumeAfterAPauseDoesnt() {
@@ -1283,7 +1299,7 @@ class ServiceTest {
     /**
      * Quick taps on the launcher's play/pause button (no key reports with
      * them): it sends "play" each time while the music still shows paused, so
-     * the second is the pause.  (LauncherWheelTest does it with the launcher's code.)
+     * the second is the pause.
      */
     @Test
     fun quickTapsOfTheLaunchersButtonEachCount() {

@@ -67,11 +67,12 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(63 service tests, 32 streaming tests, 3 for `LiveDownload`, 29 screenshot tests →
-`tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
-unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
-launcher, 7 of them with SmartTube too, skipped unless their APKs are
-given: `tools/firmware/README.md`).
+(64 service tests, 32 streaming tests, 3 for `LiveDownload`, 29 screenshot tests →
+`tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`)).
+What only the car can show (its launcher, the wheel, start-up) is checked in
+the car, over Wireless ADB.  (Up to 1.0.25 there were tests with the
+launcher's and SmartTube's own code, and against a real Navidrome, skipped
+unless their APKs or a server were given; they're in the history.)
 Needs JDK 17, Gradle 8.x, Android SDK platform 34 + build-tools 34, NDK
 27.3.13750724 and CMake 3.31.5 (`local.properties` with `sdk.dir=...`).  The
 first build downloads whisper.cpp and Whisper's model ("Voice search").
@@ -105,29 +106,9 @@ the look-ahead mid-download where in the car it wouldn't (the player then
 follows that download, as on a weak signal), and a download paced to be slow
 must still outrun the music on that clock.
 
-`RealNavidromeTest` does the same against a real Navidrome 0.64.2 built from
-source (`tools/navidrome`), through a `Relay` that can break, slow or cut off
-the connection.  Run it with `--rerun` (Gradle doesn't notice the
-environment) and a freshly started server (empty transcoding cache).
-
-`LauncherWheelTest` and `LauncherStartupTest` run other apps' own code,
-converted from their APKs with dex2jar at test time (`FIRMWARE_LAUNCHER_APK`,
-`SMARTTUBE_APK`; that code never goes in the repo): the SAIC launcher's
-steering-wheel code (SwcManager, ModeManager's key handling, VolumeManager,
-SAIC's car API), its now-playing tile's model (MediaModel) and its start-up
-restore (ScreenStateMachine, LastModeManager, SAIC's CommandParcelable); and
-SmartTube's player (ExoPlayer 2.10) and media session, without its screens.
-`ApkCode` loads each app's classes as its own copies, with stack map frames
-worked out (dex2jar's are missing) and empty stand-ins for SAIC's additions
-to Android.  Stood in for: Android connecting sessions (`SessionBridge`:
-commands on the main thread; state and metadata passed on), passing audio
-focus (`AudioFocusStack`) and delivering startService intents between apps
-(re-parcelled, so SAIC's CommandParcelable and the app's must agree), the
-car's audio service (decoded with the firmware's own interface constants),
-and the home screen / power "ready" events.  Android finds an app's service
-for the launcher in manifest order (Robolectric sorts by name): MediaService
-must stay the first service in the manifest.  The other apps' work threads
-are the main thread here.
+The launcher finds the app's service as the first in the package, and
+Android lists them in manifest order: MediaService must stay the first
+service in the manifest (`mediaServiceIsTheFirstServiceInTheManifest`).
 
 ## Screens
 
