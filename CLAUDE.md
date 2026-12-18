@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(62 service tests, 32 streaming tests, 3 for `LiveDownload`, 29 screenshot tests →
+(63 service tests, 32 streaming tests, 3 for `LiveDownload`, 29 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`), 8 against a real Navidrome, skipped
 unless one is running: `tools/navidrome/README.md`, and 34 with the car's own
 launcher, 7 of them with SmartTube too, skipped unless their APKs are
@@ -302,7 +302,11 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   the music's.
 - **Launcher now-playing tile** (`MediaView`): uses `METADATA_KEY_ALBUM_ART_URI`
   via Glide if present (slow), else the `ALBUM_ART` bitmap; so the app sends
-  only the bitmap + DISPLAY_ICON_URI.  Any state other than PLAYING (3) shows
+  only the bitmap + DISPLAY_ICON_URI.  A song without the bitmap gets the
+  tile's blank cover, so a cover already in memory (fetched ahead,
+  `prefetchCovers`) goes with the song: up to 1.0.24 it followed once the
+  song change was done, and the blank showed for 0.1–0.2 s at every song
+  change (`loadSessionArt`).  Any state other than PLAYING (3) shows
   as paused, so buffering while playWhenReady is reported as PLAYING at speed 0.
 - **After an update** (or any install over adb): the launcher, the status
   bar (SystemUI) and the EOL app get the app's session from its browse

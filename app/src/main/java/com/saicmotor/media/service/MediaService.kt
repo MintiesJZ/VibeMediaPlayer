@@ -47,6 +47,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import coil.imageLoader
+import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.saicmotor.common.CommandParcelable
@@ -1386,11 +1387,16 @@ class MediaService : MediaBrowserServiceCompat() {
     private fun loadSessionArt(url: String?) {
         if (url == sessionArtUrl) return
         sessionArtUrl = url
-        sessionArt    = null
         sessionArtJob?.cancel()
-        if (url == null) return
+        val key = coverCacheKey(url)
+        // Fetched ahead (prefetchCovers), or had before: it goes to the car
+        // with the song.  Up to 1.0.24 the song went without it and the cover
+        // followed, fetched even from memory only once the song change was
+        // done: the launcher's tile showed its blank cover for 0.1–0.2 s at
+        // every song change.
+        sessionArt = key?.let { imageLoader.memoryCache?.get(MemoryCache.Key("$it#session"))?.bitmap }
+        if (url == null || sessionArt != null) return
         sessionArtJob = serviceScope.launch {
-            val key = coverCacheKey(url)
             val request = ImageRequest.Builder(this@MediaService)
                 .data(url)
                 .size(SESSION_ART_PX)

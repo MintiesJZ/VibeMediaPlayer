@@ -217,6 +217,30 @@ class ServiceTest {
         assertEquals("Song 3", meta.getString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_TITLE))
     }
 
+    /**
+     * A cover fetched ahead goes to the car with its song.  Up to 1.0.24 the
+     * song went without it, and the launcher's tile showed its blank cover
+     * until the cover followed (0.1–0.2 s in the car, from memory).
+     */
+    @Test
+    fun aCoverFetchedAheadGoesWithItsSong() {
+        savePlayingState()
+        val s = service()
+        s.restoredByLauncher()
+        val cover = "https://music.example.com/rest/getCoverArt?id=al-ahead&size=600&u=someone&t=token&s=salt"
+        val bitmap = android.graphics.Bitmap.createBitmap(320, 320, android.graphics.Bitmap.Config.ARGB_8888)
+        coil.Coil.imageLoader(app).memoryCache!![coil.memory.MemoryCache.Key(
+            com.saicmotor.media.ui.common.coverCacheKey(cover) + "#session")] = coil.memory.MemoryCache.Value(bitmap)
+        val next = androidx.media3.common.MediaItem.Builder()
+            .setMediaId("sub:ahead")
+            .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
+                .setTitle("Song Ahead").setArtworkUri(android.net.Uri.parse(cover)).build())
+            .build()
+        val meta = s.call("buildMetadata", next, null) as android.support.v4.media.MediaMetadataCompat
+        assertTrue("the cover's in the song's first metadata",
+            meta.getBitmap(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ALBUM_ART) === bitmap)
+    }
+
     /** Plays that couldn't be reported (no signal) are kept, and sent once the server answers. */
     @Test
     fun scrobblesWaitForTheSignal() {
