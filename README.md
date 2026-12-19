@@ -1,9 +1,13 @@
 ## VibeMediaPlayer
+
+> [!WARNING]
+> This app is entirely AI-written. All of its code was written by Claude Code, an AI. It replaces a system app on the car's head unit, so use it at your own risk.
+
 A replacement for the stock media player in my MG4 Excite 51, for streaming from a Navidrome (Subsonic) server.
 
 Installs over the stock media player and maintains the correct requirements for the launcher and system to still interact with it.
 
-Written with Claude Code. Credit to lkernan for the initial idea.
+Credit to lkernan for the initial idea.
 
 Tested on an Australian 2025 MG4 Excite 51 with firmware 1100 SWI131 R27 09.08.24.
 
