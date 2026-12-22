@@ -400,6 +400,10 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   In a logcat: `LAU.EvBatteryView: onChargePercentChange: percent: 98,range=-1,…`
   is orange, `range=0` green; `[CarAdapterSettingManager]
   ID_IMCU_VEHICLE_ELECTRIC_RANGE_DSP_CMD = 0` is the signal being heard.
+  Don't judge the colour by `adb reboot`: the one time it was tried
+  (1.0.26-pre2, the car left on) the HAL's pass (`reqVehicleInitSignals`)
+  came 11.8 s after boot, before the adapter service had subscribed
+  (13.4 s), and the battery was orange.
 
 ## Navidrome
 
