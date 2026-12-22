@@ -20,6 +20,7 @@ import com.saicmotor.media.subsonic.SubsonicResults
 import com.saicmotor.media.ui.common.Row
 import com.saicmotor.media.ui.common.RowsPageFragment
 import com.saicmotor.media.voice.Clip
+import com.saicmotor.media.voice.Music
 import com.saicmotor.media.voice.Voice
 import com.saicmotor.media.voice.VoiceText
 import kotlinx.coroutines.CancellationException
@@ -42,6 +43,8 @@ class SearchFragment : RowsPageFragment() {
     private var listening: Job? = null
     /** The mic was pressed again while listening: the speaker's done. */
     private var doneSpeaking = false
+    /** The music, while it's paused to listen. */
+    private var pausedMusic: Music? = null
     /** What a voice search found for its query, already asked for (`Voice.lookUp`). */
     private var heardFound: Pair<String, SubsonicResults>? = null
 
@@ -117,9 +120,8 @@ class SearchFragment : RowsPageFragment() {
         doneSpeaking = false
         showVoice(VoiceUi.LISTENING)
         val speech = Voice.speech
-        val music = Voice.music
-        val paused = music.isPlaying
-        if (paused) music.pause()
+        pausedMusic = Voice.music.takeIf { it.isPlaying }
+        pausedMusic?.pause()
         listening = viewLifecycleOwner.lifecycleScope.launch {
             val ready = async {
                 try { speech.prepare(); null } catch (e: CancellationException) { throw e } catch (e: Exception) { e }
@@ -128,7 +130,7 @@ class SearchFragment : RowsPageFragment() {
             val clip = try {
                 Voice.microphone.listen { doneSpeaking }
             } finally {
-                if (paused) music.play()
+                musicOn()
             }
             if (clip !is Clip.Heard) {
                 ready.cancel()
@@ -197,6 +199,12 @@ class SearchFragment : RowsPageFragment() {
         }
     }
 
+    /** The music carries on, if it was paused to listen. */
+    private fun musicOn() {
+        pausedMusic?.play()
+        pausedMusic = null
+    }
+
     private enum class VoiceUi { IDLE, LISTENING, WORKING }
 
     /** The mic button and the box's hint, for voice search's [ui]; [message] says why it stopped. */
@@ -260,6 +268,9 @@ class SearchFragment : RowsPageFragment() {
     override fun onStop() {
         super.onStop()
         hideKeyboard()
+        // Now: the microphone takes a moment to stop, and by then the
+        // activity has let go of the player (the music stayed paused).
+        musicOn()
         // The microphone isn't left open behind another screen.
         if (listening?.isActive == true) {
             listening?.cancel()

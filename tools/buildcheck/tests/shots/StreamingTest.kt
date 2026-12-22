@@ -241,10 +241,10 @@ class StreamingTest {
     @Test
     fun aSongStillDownloadingWhenSkippedToIsFetchedOnceAndKeptWhole() {
         // A long first song: the player doesn't get on to the next one itself
-        // for a while (it loads up to 120 s ahead).  The next is long enough
-        // that the download doesn't hold all of it (what's on disk is read
-        // from there).
-        server.addSongs(1, seconds = 300)
+        // for a while (it loads up to ten minutes ahead).  The next is long
+        // enough that the download doesn't hold all of it (what's on disk is
+        // read from there).
+        server.addSongs(1, seconds = 1_800)
         server.addSongs(1, seconds = 100)
         server.addSongs(1, seconds = 20)
         // The look-ahead's download of song 1 gets going, then stalls for a moment.
@@ -262,13 +262,41 @@ class StreamingTest {
     }
 
     /**
+     * The same with most of the song in already: the start of it is read
+     * from disk, where the look-ahead saves it in pieces as they come, and
+     * the rest taken from the download.  (Nothing was on disk until the whole
+     * song was in, and the download holds only its latest piece or two: the
+     * song was fetched again from the start alongside it.)
+     */
+    @Test
+    fun aSongMostlyDownloadedWhenSkippedToIsFetchedOnce() {
+        server.addSongs(1, seconds = 1_800)   // long: the player doesn't get to the next one itself meanwhile
+        server.addSongs(1, seconds = 100)
+        server.addSongs(1, seconds = 20)
+        server.plan = { song, attempt -> if (song == 1 && attempt == 1) FakeNavidrome.Reply.StallAfter(1_300_000, 3_000) else FakeNavidrome.Reply.Whole }
+        val s = startPlaying()
+        drive(s, 60_000, until = { streamRequests(1).firstOrNull()?.sent?.get() ?: 0 >= 1_300_000 })
+        assertEquals("the look-ahead's downloading it", 1, streamRequests(1).size)
+        val id = "sub:${server.songs.values.elementAt(1).id}"
+        val until = System.currentTimeMillis() + 1_500
+        while (MediaCache.cachedBytesFromStart(app, id) < 1_048_576 && System.currentTimeMillis() < until) Thread.sleep(10)
+        println("on disk ${MediaCache.cachedBytesFromStart(app, id)} of the ${streamRequests(1)[0].sent.get()} sent so far")
+        s.player().seekToNextMediaItem()
+        drive(s, 60_000, until = { heardAll(1) })
+        println("song 1 requests: ${streamRequests(1).map { "${it.range} ${it.sent.get()}" }}")
+        assertHeardWhole(1)
+        assertKeptWhole(1)
+        assertEquals("fetched once", 1, streamRequests(1).size)
+        s.onDestroy()
+    }
+    /**
      * The connection drops while the player's taking the song from the
      * look-ahead's download: once the server's back, the player fetches the
      * rest itself, and the song's still heard and kept whole.
      */
     @Test
     fun aDownloadCutOffWhileItsSongPlaysIsCarriedOn() {
-        server.addSongs(1, seconds = 300)
+        server.addSongs(1, seconds = 1_800)   // long: the player doesn't get to the next one itself meanwhile
         server.addSongs(2, seconds = 20)
         server.plan = { song, attempt -> if (song == 1 && attempt == 1) FakeNavidrome.Reply.StallAfter(120_000, 3_000) else FakeNavidrome.Reply.Whole }
         val s = startPlaying()
@@ -1047,6 +1075,239 @@ class StreamingTest {
         answer.countDown()                         // the first choice's songs arrive
         drive(s, 2_000)
         assertEquals("the latest choice", "sub:${ids[2]}", s.player().currentMediaItem?.mediaId)
+        s.onDestroy()
+    }
+
+    // Skipping, choosing and starting again after things went wrong
+
+    private fun MediaService.press(action: String) {
+        onStartCommand(Intent(app, MediaService::class.java).setAction(action), 0, 3)
+    }
+
+    /** A song tapped in Up next. */
+    private fun MediaService.tapUpNext(index: Int) =
+        (Class.forName("com.saicmotor.media.service.MediaService\$SessionCallback")
+            .getDeclaredConstructor(MediaService::class.java).apply { isAccessible = true }
+            .newInstance(this) as android.support.v4.media.session.MediaSessionCompat.Callback).onSkipToQueueItem(index.toLong())
+
+    /** The album chosen, from [song] (its songs come from the server). */
+    private fun MediaService.chooseAlbumFrom(song: Int) {
+        MediaService::class.java.getDeclaredMethod("handleCustomAction", String::class.java, android.os.Bundle::class.java)
+            .apply { isAccessible = true }
+            .invoke(this, MediaService.ACTION_PLAY_ALL, android.os.Bundle().apply {
+                putString(MediaService.EXTRA_PARENT_ID, MediaService.albumNodeId("al1"))
+                putString(MediaService.EXTRA_START_ID, "sub:" + server.songs.keys.elementAt(song))
+                putBoolean(MediaService.EXTRA_SHUFFLE, false)
+            })
+    }
+
+    /**
+     * A song that won't play is tried a few more times, further and further
+     * apart: skipping past it plays the next one at once.  (The player had
+     * stopped with the error, and a skip only moved it to the other song,
+     * silent until the next of those tries.)
+     */
+    @Test
+    fun skippingPastASongThatWontPlayDoesntWait() {
+        server.addSongs(2, seconds = 10)
+        server.plan = { song, _ -> if (song == 0) FakeNavidrome.Reply.Status(404) else FakeNavidrome.Reply.Whole }
+        val s = startPlaying()
+        drive(s, 20_000, until = { s.player().playerError != null })
+        drive(s, 4_000)                                        // tried again after 3 s: the next is 6 s later
+        assertTrue("song 0 won't play", s.player().playerError != null && heard.isEmpty())
+        s.press(MediaService.ACTION_NEXT)
+        drive(s, 2_000, until = { heard.isNotEmpty() })
+        assertEquals("the next song, at once", 1 to 0, heard.firstOrNull())
+        s.onDestroy()
+    }
+
+    /**
+     * No signal for a quarter of an hour, on a song that isn't on disk:
+     * skipping to one that is plays it.  (Silence, until the signal was back.)
+     */
+    @Test
+    fun skippingToASongOnDiskPlaysItWithNoSignal() {
+        server.addSongs(2, seconds = 10)
+        val id = server.songs.keys.elementAt(1)
+        MediaCache.precache(app, "sub:$id",
+            Uri.parse(com.saicmotor.media.subsonic.SubsonicClient.streamUrl(SubsonicSettings.load(app), id))) { }
+        server.goDown()
+        val s = startPlaying()
+        val end = SystemClock.elapsedRealtime() + 60 * 60_000L
+        while (SystemClock.elapsedRealtime() < end && s.player().playerError == null) { looper.idleFor(Duration.ofMillis(500)); Thread.sleep(2) }
+        assertTrue("song 0 can't be had", s.player().playerError != null && heard.isEmpty())
+        s.press(MediaService.ACTION_NEXT)
+        drive(s, 20_000, until = { heardAll(1) })
+        assertHeardWhole(1)
+        s.onDestroy()
+    }
+
+    /**
+     * The last song won't play and is given up on: previous goes back to the
+     * one before, and plays it.  (Nothing did, until play was pressed.)
+     */
+    @Test
+    fun previousPlaysAfterTheLastSongIsGivenUpOn() {
+        server.addSongs(2, seconds = 10)
+        server.plan = { song, _ -> if (song == 1) FakeNavidrome.Reply.Status(404) else FakeNavidrome.Reply.Whole }
+        val s = startPlaying()
+        drive(s, 120_000, until = { heardAll(0) && s.player().playerError != null })
+        drive(s, 60_000)
+        assertEquals("on the last song", 1, s.player().currentMediaItemIndex)
+        assertTrue("given up on", s.player().playerError != null)
+        heard.clear()
+        s.press(MediaService.ACTION_PREVIOUS)
+        drive(s, 20_000, until = { heardAll(0) })
+        assertHeardWhole(0)
+        s.onDestroy()
+    }
+
+    /**
+     * The queue had played to its end when the car was switched off: it
+     * starts again from the top, as pressing play does.  (It started at the
+     * end of the last song, so nothing played.)
+     */
+    @Test
+    fun aQueueThatHadFinishedStartsFromTheTop() {
+        server.addSongs(2, seconds = 20)
+        val first = startPlaying()
+        drive(first, 60_000, until = { heardAll(1) })
+        first.onDestroy()
+        freshCache()
+        heard.clear()
+        // As the app leaves it: the last song, at its end.  (The stand-in
+        // for the speakers never says it has finished.)
+        val last = server.songs.values.last()
+        ResumeStore(app).saveItem(
+            ResumeStore.SavedItem("sub:${last.id}", last.title, "Artist", "Album", null, "al1", "ar1", 20_000L), 20_000L)
+        val s = startService()
+        drive(s, 60_000, until = { heardAll(1) })
+        assertHeardWhole(0)
+        assertHeardWhole(1)
+        s.onDestroy()
+    }
+
+    /** An album slow to come, then a song tapped in Up next: that song plays on.  (The album replaced it.) */
+    @Test
+    fun aSongTappedInUpNextIsntReplacedByAnEarlierChoice() {
+        server.addSongs(4, seconds = 60)
+        val ids = server.songs.keys.toList()
+        val s = startPlaying()
+        drive(s, 10_000, until = { heard.isNotEmpty() })
+        val answer = java.util.concurrent.CountDownLatch(1)
+        server.beforeAlbum = { answer.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        s.chooseAlbumFrom(3)
+        drive(s, 500)
+        s.tapUpNext(2)
+        drive(s, 1_000)
+        assertEquals("sub:${ids[2]}", s.player().currentMediaItem?.mediaId)
+        answer.countDown()
+        drive(s, 3_000)
+        assertEquals("the latest choice", "sub:${ids[2]}", s.player().currentMediaItem?.mediaId)
+        s.onDestroy()
+    }
+
+    /** An album slow to come, then pause: it's there when it comes, but paused.  (It started playing by itself.) */
+    @Test
+    fun pausePressedWhileAChoiceIsComingKeepsItPaused() {
+        server.addSongs(4, seconds = 60)
+        val ids = server.songs.keys.toList()
+        val s = startPlaying()
+        drive(s, 10_000, until = { heard.isNotEmpty() })
+        val answer = java.util.concurrent.CountDownLatch(1)
+        server.beforeAlbum = { answer.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        s.chooseAlbumFrom(3)
+        drive(s, 500)
+        s.playPauseButton()
+        drive(s, 500)
+        assertTrue("paused", !s.player().playWhenReady)
+        answer.countDown()
+        drive(s, 3_000)
+        assertEquals("the album's there", "sub:${ids[3]}", s.player().currentMediaItem?.mediaId)
+        assertTrue("still paused", !s.player().playWhenReady)
+        s.playPauseButton()
+        drive(s, 10_000, until = { heard.any { it.first == 3 } })
+        assertTrue("plays when asked", heard.any { it.first == 3 })
+        s.onDestroy()
+    }
+
+    /** The same with the radio taking the speakers: they're not taken back from it when the album comes. */
+    @Test
+    fun aChoiceStillComingDoesntTakeTheSpeakersBackFromTheRadio() {
+        server.addSongs(4, seconds = 60)
+        val s = startPlaying()
+        drive(s, 10_000, until = { heard.isNotEmpty() })
+        val answer = java.util.concurrent.CountDownLatch(1)
+        server.beforeAlbum = { answer.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        s.chooseAlbumFrom(3)
+        drive(s, 500)
+        val asked = audio.lastAudioFocusRequest
+        s.speakers(android.media.AudioManager.AUDIOFOCUS_LOSS)
+        answer.countDown()
+        drive(s, 3_000)
+        assertTrue("the radio plays on", !s.player().playWhenReady && audio.lastAudioFocusRequest === asked)
+        s.onDestroy()
+    }
+
+    /**
+     * A long library shuffle drops the songs long since played as it adds
+     * more: Up next still marks the song that's playing.  (It marked another,
+     * until the song changed.)
+     */
+    @Test
+    fun upNextMarksTheSongPlayingAfterOldOnesAreDropped() {
+        server.addSongs(160, seconds = 1, prefix = "old")
+        server.addSongs(10, seconds = 60, prefix = "now")
+        val queue = server.songs.values.map {
+            ResumeStore.SavedItem("sub:${it.id}", it.title, "Artist", "Album", null, "al1", "ar1", it.listedSeconds * 1_000L)
+        }
+        server.addSongs(5, seconds = 1, prefix = "more")
+        val answer = java.util.concurrent.CountDownLatch(1)
+        server.beforeRandomSongs = { answer.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        ResumeStore(app).run {
+            saveQueue(MediaService.ONLINE_ROOT, ResumeStore.QueueKind.LIBRARY, null)
+            saveItem(queue[160], 0L)
+            saveSnapshot(queue)
+        }
+        val s = startService()
+        drive(s, 20_000, until = { heard.size >= 50 })
+        assertEquals(160, s.player().currentMediaItemIndex)
+        answer.countDown()
+        drive(s, 10_000, until = { s.player().currentMediaItemIndex != 160 })
+        val session = MediaService::class.java.getDeclaredField("session").apply { isAccessible = true }
+            .get(s) as android.support.v4.media.session.MediaSessionCompat
+        assertEquals("the same song", "sub:now0", s.player().currentMediaItem?.mediaId)
+        assertEquals("with old ones dropped", 25, s.player().currentMediaItemIndex)
+        // (Songs in Up next go by their place in the queue.)
+        assertEquals("the song marked", 25L, session.controller.playbackState.activeQueueItemId)
+        s.onDestroy()
+    }
+
+    /**
+     * No signal as a song starts (the car just switched on, say), so its
+     * cover can't be had: it goes to the car once there's a signal, during
+     * that song.  (It wasn't asked for again until the next song.)
+     */
+    @Test
+    fun aCoverThatCouldntBeHadComesDuringItsSong() {
+        coil.Coil.setImageLoader((app as com.saicmotor.media.MyApplication).newImageLoader())
+        val song = server.addSongs(1, seconds = 600).single()
+        val cover = com.saicmotor.media.subsonic.SubsonicClient.coverArtUrl(SubsonicSettings.load(app), "al-${song.id}", 600)
+        val item = ResumeStore.SavedItem("sub:${song.id}", song.title, "Artist", "Album", cover, "al1", "ar1", 600_000L)
+        ResumeStore(app).run {
+            saveQueue(MediaService.ONLINE_ROOT, ResumeStore.QueueKind.BROWSE, MediaService.albumNodeId("al1"))
+            saveItem(item, 0L)
+            saveSnapshot(listOf(item))
+        }
+        server.goDown()
+        val s = startService()
+        val art = MediaService::class.java.getDeclaredField("sessionArt").apply { isAccessible = true }
+        drive(s, 20_000)
+        assertEquals("no cover yet", null, art.get(s))
+        server.comeBack()
+        drive(s, 60_000, until = { art.get(s) != null })
+        assertTrue("the cover", art.get(s) != null)
+        assertEquals("the same song", "sub:${song.id}", s.player().currentMediaItem?.mediaId)
         s.onDestroy()
     }
 }

@@ -294,6 +294,9 @@ class MediaService : MediaBrowserServiceCompat() {
          *  can't fetch our server's cover URLs).  Kept small: it's sent to every
          *  app watching the session. */
         private const val SESSION_ART_PX = 320
+        /** A cover that couldn't be had is asked for again after this long, then twice as long each time, up to the most. */
+        private const val COVER_RETRY_MS     = 4_000L
+        private const val COVER_RETRY_MAX_MS = 30_000L
 
         // Library shuffle: random batches, topped up as they run low
         private const val LIBRARY_BATCH       = 200
@@ -357,6 +360,8 @@ class MediaService : MediaBrowserServiceCompat() {
 
         /** Started again this soon after it was last seen playing: it stopped unexpectedly (see carryOnAfterCrash). */
         private const val CARRY_ON_WITHIN_MS = 2 * 60_000L
+        /** Left this close to the end of the queue's last song, it starts again from the top. */
+        private const val QUEUE_ENDING_MS = 5_000L
         /** Stopping again within this long counts as "again". */
         private const val CARRY_ON_AGAIN_MS  = 10 * 60_000L
     }
@@ -695,6 +700,7 @@ class MediaService : MediaBrowserServiceCompat() {
                 // Paused even if the song was still loading (or waiting for
                 // the network): it used to start once it had loaded, and take
                 // the speakers back from the radio.
+                pauses++
                 pausedByFocusLoss = false
                 focusAway = false
                 player.pause()
@@ -1088,6 +1094,9 @@ class MediaService : MediaBrowserServiceCompat() {
             if (settingQueue) return
             publishQueue()
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                // The song playing may have moved up (old ones dropped): Up
+                // next marks it by its place in the queue.
+                session.setPlaybackState(buildPlaybackState())
                 saveSnapshotSoon()
                 scheduleLookAhead()
             }
@@ -1406,13 +1415,18 @@ class MediaService : MediaBrowserServiceCompat() {
                 // to the car's menus.
                 .apply { if (key != null) { memoryCacheKey("$key#session"); diskCacheKey(key) } }
                 .build()
-            val bitmap = (imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
-            if (sessionArtUrl != url) return@launch
-            if (bitmap == null) {
-                // Couldn't get it (no signal, server busy): try again with the
-                // next metadata update rather than never for this song.
-                sessionArtUrl = null
-                return@launch
+            // Couldn't get it (no signal, server busy): tried again for as
+            // long as the song's the one playing.  (Up to 1.0.25 it was with
+            // the next change to what's sent to the car, which was mostly the
+            // next song.)
+            var wait = COVER_RETRY_MS
+            var bitmap: Bitmap? = null
+            while (bitmap == null) {
+                bitmap = (imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
+                if (bitmap == null) {
+                    delay(wait)
+                    wait = (wait * 2).coerceAtMost(COVER_RETRY_MAX_MS)
+                }
             }
             sessionArt = bitmap
             session.setMetadata(buildMetadata())
@@ -1470,6 +1484,7 @@ class MediaService : MediaBrowserServiceCompat() {
     }
 
     private fun userPause() {
+        pauses++
         pausedByFocusLoss = false
         lastUserPauseAt = SystemClock.elapsedRealtime()
         player.pause()
@@ -1493,6 +1508,7 @@ class MediaService : MediaBrowserServiceCompat() {
     private fun skipToNext() {
         stopFastSeek()
         player.seekToNextMediaItem()
+        loadAfterError()
     }
 
     /**
@@ -1503,6 +1519,20 @@ class MediaService : MediaBrowserServiceCompat() {
         stopFastSeek()
         MediaCache.skippedInSong()   // (it may be this song from its start)
         player.seekToPrevious()
+        loadAfterError()
+    }
+
+    /**
+     * After an error the player loads nothing until it's told to: skipped
+     * to another song, it does so at once.  (It waited for the next try of
+     * the song that had failed, up to 15 s off, or for the signal, even with
+     * the other song on disk; and after giving up on the last song in the
+     * queue there was no next try.)
+     */
+    private fun loadAfterError() {
+        if (player.playerError == null) return
+        streamRetries = 0
+        player.prepare()
     }
 
     /**
@@ -1863,6 +1893,7 @@ class MediaService : MediaBrowserServiceCompat() {
         override fun onSkipToQueueItem(id: Long) {
             val index = id.toInt()
             if (index in 0 until player.mediaItemCount) {
+                choices++          // music chosen before, still on its way, doesn't replace it
                 stopFastSeek()
                 player.seekTo(index, 0L)
                 userPlay()
@@ -2150,10 +2181,23 @@ class MediaService : MediaBrowserServiceCompat() {
      */
     private var choices = 0
 
+    /** Times the driver has paused the music, or another app has taken the speakers for good. */
+    private var pauses = 0
+
+    /** Music chosen just now, whose songs are yet to come from the server. */
+    private inner class Choice {
+        private val number = ++choices
+        private val pausesBefore = pauses
+        /** Nothing else has been chosen since. */
+        val latest get() = number == choices
+        /** Not paused since: it plays when it comes.  (It started by itself after a pause, or over the radio.) */
+        val plays get() = pauses == pausesBefore
+    }
+
     private fun playFromMediaId(mediaId: String, extras: Bundle?) {
-        val choice = ++choices
+        val choice = Choice()
         if (mediaId == SHUFFLE_ALL_ID) {
-            serviceScope.launch { startLibraryShuffle() }
+            serviceScope.launch { startLibraryShuffle(choice = choice) }
             return
         }
         serviceScope.launch {
@@ -2162,18 +2206,18 @@ class MediaService : MediaBrowserServiceCompat() {
             if (parentId != null) {
                 // Build the whole queue from the browse parent so next/previous work.
                 val items = playableChildren(parentId)
-                if (choice != choices) return@launch
+                if (!choice.latest) return@launch
                 val start = items.indexOfFirst { it.mediaId == mediaId }
                 if (start >= 0) {
-                    playQueue(items, start, 0L, ResumeStore.QueueKind.BROWSE, parentId, durationHint)
+                    playQueue(items, start, 0L, ResumeStore.QueueKind.BROWSE, parentId, durationHint, play = choice.plays)
                     return@launch
                 }
             }
             // Fallback: a single song (e.g. picked in the launcher, which doesn't
             // pass back the details we attached when it browsed).
             val item = resolveMediaItem(mediaId, extras) ?: lookUpSong(mediaId) ?: return@launch
-            if (choice != choices) return@launch
-            playQueue(listOf(item), 0, 0L, ResumeStore.QueueKind.SINGLE, null, durationHint)
+            if (!choice.latest) return@launch
+            playQueue(listOf(item), 0, 0L, ResumeStore.QueueKind.SINGLE, null, durationHint, play = choice.plays)
         }
     }
 
@@ -2183,17 +2227,17 @@ class MediaService : MediaBrowserServiceCompat() {
      * it.  [startSongMediaId] picks the first song.
      */
     private fun playAll(parentId: String, shuffle: Boolean?, startSongMediaId: String?) {
-        val choice = ++choices
+        val choice = Choice()
         serviceScope.launch {
             val items = playableChildren(parentId)
-            if (items.isEmpty() || choice != choices) return@launch
+            if (items.isEmpty() || !choice.latest) return@launch
             if (shuffle != null) player.shuffleModeEnabled = shuffle
             val start = when {
                 startSongMediaId != null  -> items.indexOfFirst { it.mediaId == startSongMediaId }.coerceAtLeast(0)
                 player.shuffleModeEnabled -> items.indices.random()
                 else                      -> 0
             }
-            playQueue(items, start, 0L, ResumeStore.QueueKind.BROWSE, parentId)
+            playQueue(items, start, 0L, ResumeStore.QueueKind.BROWSE, parentId, play = choice.plays)
         }
     }
 
@@ -2349,21 +2393,22 @@ class MediaService : MediaBrowserServiceCompat() {
      * Plays the whole library in random order, dealt in random batches that
      * are topped up as they run low, so it never ends.  [first] is played
      * first (from [firstPositionMs]): used when resuming a library shuffle.
+     * [choice]: the driver's, if it was one (not the car starting).
      *
      * Returns false if the server couldn't be reached, so callers can retry.
      */
-    private suspend fun startLibraryShuffle(first: MediaItem? = null, firstPositionMs: Long = 0L): Boolean {
+    private suspend fun startLibraryShuffle(first: MediaItem? = null, firstPositionMs: Long = 0L, choice: Choice? = null): Boolean {
         val generation = queueGeneration
         val rest = buildLibraryBatch(setOfNotNull(first?.mediaId))
         // The driver started something else while we were fetching.
-        if (generation != queueGeneration) return true
+        if (generation != queueGeneration || choice?.latest == false) return true
         val queue = listOfNotNull(first) + rest
         if (queue.isEmpty()) {
             Log.w(TAG, "Shuffle all: nothing to play")
             return false
         }
         Log.i(TAG, "Shuffle all: ${queue.size} songs")
-        playQueue(queue, 0, if (first != null) firstPositionMs else 0L, ResumeStore.QueueKind.LIBRARY, null)
+        playQueue(queue, 0, if (first != null) firstPositionMs else 0L, ResumeStore.QueueKind.LIBRARY, null, play = choice?.plays != false)
         return true
     }
 
@@ -2651,6 +2696,12 @@ class MediaService : MediaBrowserServiceCompat() {
         // that, so carry on with it; any other saved queue isn't.
         if (mode == PlaybackSettings.StartupMode.SHUFFLE_LIBRARY && !library) return false
         val cfg = subsonicCfg() ?: return false
+        // The song had (all but) finished: if it was the queue's last, there's
+        // nothing left to carry on with, so it starts from the top, as
+        // pressing play does.  (It started at the song's end, and the car
+        // started in silence.)
+        val songOver = saved.item != null && saved.item.durationMs > 0 &&
+                       saved.positionMs >= saved.item.durationMs - QUEUE_ENDING_MS
         // The song first: the player's told to load it as soon as it's known
         // which, and the queue is read and put around it while it loads.
         // (Reading the queue's file and turning a couple of hundred songs
@@ -2661,7 +2712,7 @@ class MediaService : MediaBrowserServiceCompat() {
         var loading: MediaItem? = null
         try {
             // Carrying on where it was: the song is in the saved state itself.
-            if (mode != PlaybackSettings.StartupMode.SHUFFLE_LIBRARY) {
+            if (mode != PlaybackSettings.StartupMode.SHUFFLE_LIBRARY && !songOver) {
                 loading = saved.item?.let { savedToPlayable(it, cfg) }?.also { loadFirst(it, saved.positionMs) }
             }
             val snapshot = resumeStore.loadSnapshot()
@@ -2675,6 +2726,9 @@ class MediaService : MediaBrowserServiceCompat() {
                 // waiting for the network.
                 startAt = (current + 1 until minOf(snapshot.size, current + 11))
                     .firstOrNull { MediaCache.isCached(this, snapshot[it].mediaId) } ?: (current + 1)
+                position = 0L
+            } else if (songOver && current == snapshot.lastIndex) {
+                startAt  = 0
                 position = 0L
             }
             if (loading == null) {

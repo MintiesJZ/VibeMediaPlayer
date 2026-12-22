@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(64 service tests, 32 streaming tests, 3 for `LiveDownload`, 29 screenshot tests →
+(64 service tests, 42 streaming tests, 3 for `LiveDownload`, 34 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`)).
 What only the car can show (its launcher, the wheel, start-up) is checked in
 the car, over Wireless ADB.  (Up to 1.0.25 there were tests with the
@@ -143,7 +143,9 @@ added is shown what the others show (`WidgetUpdater.refresh`).
 - The microphone is the car's "Built-In Mic" (`AudioSource.MIC`, 16 kHz
   mono).  RECORD_AUDIO is granted to a system-UID app without asking.
 - The mic button: the music pauses while it listens (the mic would hear it)
-  and carries on afterwards; listening ends after 0.9 s of quiet following
+  and carries on afterwards, or as Search is left (`musicOn`: up to 1.0.25
+  it stayed paused then, the activity having let go of the player before
+  the microphone had stopped); listening ends after 0.9 s of quiet following
   speech, 6 s with none, 10 s at most, or the mic pressed again
   (`EndPointer`).  Only a clip with speech in it goes to Whisper, however
   it ended: given one with no words, it makes some up (1.0.24-pre1, the mic
@@ -287,7 +289,10 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   tile's blank cover, so a cover already in memory (fetched ahead,
   `prefetchCovers`) goes with the song: up to 1.0.24 it followed once the
   song change was done, and the blank showed for 0.1–0.2 s at every song
-  change (`loadSessionArt`).  Any state other than PLAYING (3) shows
+  change (`loadSessionArt`).  One that can't be had is asked for again, 4 s
+  later, then 8 s, then up to every 30 s, while its song plays (up to 1.0.25
+  mostly not until the next song), and the app's own panel shows it once the
+  service has it (`NowPlaying.hasCover`).  Any state other than PLAYING (3) shows
   as paused, so buffering while playWhenReady is reported as PLAYING at speed 0.
 - **After an update** (or any install over adb): the launcher, the status
   bar (SystemUI) and the EOL app get the app's session from its browse
@@ -428,6 +433,13 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   Many Requests" when too many arrive at once (the album grids).  The image
   loader asks again after 0.5 s and 1.5 s (`data/RetryWhenBusy.kt`), and a
   cover that still fails is fetched again later instead of never.
+- A cover Navidrome can't draw within 10 s (a big one, a busy server) comes
+  as an error too: HTTP 200 with a JSON body.  Up to 1.0.25 the image loader
+  kept that on disk as the cover, blank for good; now a cover that can't be
+  read is taken off the disk (`DropUnreadableCovers`, in `data/Covers.kt`),
+  those kept before included, and fetched the next time it's wanted.
+- Cover addresses in the queue carry the login too, and are asked for with
+  the one in Settings as it is then (`CoverLogin`), as songs are.
 
 ## Playback design (MediaService)
 
@@ -440,8 +452,11 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   it's all in and is done once (`settingQueue`, `songChanged`).  All at
   once, the music waited half a second for it when the car started.
 - A choice of music (an album, an artist, a song) plays once its songs
-  come from the server, and only the latest choice does (`choices`): up to
-  1.0.22 one slow to come replaced a choice made after it.
+  come from the server, and only the latest choice does (`Choice`): up to
+  1.0.22 one slow to come replaced a choice made after it (up to 1.0.25 a
+  song tapped in Up next, too).  If the music's been paused meanwhile, or
+  another app has taken the speakers for good (`pauses`), it comes in
+  paused: it started by itself, over the radio even.
 - Ogg is the first kind of file tried for a song (`KnownDurationExtractors`):
   one read back from the cache comes with nothing to say what it is, and
   seven other readers each had a look first.
@@ -456,7 +471,13 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   on once its song is playing; if it stops, the player fetches the rest
   itself at once (`DownloadStopped`).  Only the part that may not be saved
   yet is held in memory (the 512 KB piece being written and the one before);
-  the player reads anything earlier from the cache.  The look-ahead leaves a
+  the player reads anything earlier from the cache.  (The look-ahead has to
+  ask for the pieces, `FLAG_ALLOW_CACHE_FRAGMENTATION`: up to 1.0.25 it
+  didn't, so nothing was on disk until the whole song was in, and a song
+  skipped to with more than a piece or two in was fetched again from the
+  start, the first download not kept.)  A download that ends just as the
+  player goes to take the song from it: the player's sent back to the cache
+  once (`Follow.sentBackAt`), not to the server.  The look-ahead leaves a
   song the player's already fetching itself (`playerIsFetching`).
 - The player gets the next song ready ahead of its turn, and drops it and
   starts again at every skip within the song that's playing (twice a second
@@ -472,6 +493,10 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   again, for as long as it takes (it used to give up after 15 minutes).
   Trying again is `prepare()` only: it plays on if the music was meant to
   be playing and stays paused if the driver paused it (never `play()`).
+- After an error the player loads nothing until it's told to, so next and
+  previous tell it to (`loadAfterError`): up to 1.0.25 a song skipped to,
+  even one on disk, waited for the failed song's next try or the signal, and
+  after the queue's last song was given up on, previous did nothing.
 - The look-ahead gives up on a song only when the server refuses it (five
   tries, until the next queue): no connection, a 5xx or a 429 don't count
   (`WaitForNetworkPolicy.isTemporary`), or a dead spot used up the tries of
@@ -527,6 +552,8 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   look-ahead finds the next song there instead of downloading it again.
 - Start-up restores the queue from a snapshot in device storage and plays
   without the network; in shuffle it starts at the first fully cached song.
+  A queue that had finished (its last song within 5 s of the end) starts
+  from the top: up to 1.0.25 the car started in silence, at the song's end.
   It does so when the launcher asks, not before ("Quiet while the car
   starts"); only woken from sleep is the queue got ready ahead, paused.
 - Start-up **always plays**, however the music was left at switch-off (the

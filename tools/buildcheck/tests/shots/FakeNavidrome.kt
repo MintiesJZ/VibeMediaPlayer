@@ -73,6 +73,8 @@ class FakeNavidrome : AutoCloseable {
     private var linkFreeAt = 0L
     /** Called before an album's songs are sent (with its id): can hold the answer back. */
     @Volatile var beforeAlbum: (String) -> Unit = {}
+    /** The same for a batch of random songs. */
+    @Volatile var beforeRandomSongs: () -> Unit = {}
     /** How each request for a song is answered, by the song's place (0, 1, …) and how many times it's been asked for (1, 2, …). */
     @Volatile var plan: (song: Int, attempt: Int) -> Reply = { _, _ -> Reply.Whole }
 
@@ -148,14 +150,23 @@ class FakeNavidrome : AutoCloseable {
                 throw e
             }
             "ping", "scrobble" -> json(out, "")
+            "getCoverArt" -> {
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${COVER.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                out.write(COVER)
+                out.flush()
+            }
             "getSong" -> songs[params["id"]]?.let { json(out, "\"song\":${songJson(it)}") }
                 ?: json(out, error(70, "Song not found"))
-            "getRandomSongs" -> json(out, "\"randomSongs\":{\"song\":[${songs.values.joinToString(",") { songJson(it) }}]}")
+            "getRandomSongs" -> beforeRandomSongs().let { json(out, "\"randomSongs\":{\"song\":[${songs.values.joinToString(",") { songJson(it) }}]}") }
             "getAlbum" -> beforeAlbum(params["id"].orEmpty()).let { json(out, "\"album\":{\"id\":\"al1\",\"name\":\"Album\",\"artist\":\"Artist\",\"song\":[" +
                 songs.values.joinToString(",") { songJson(it) } + "]}") }
             else -> json(out, error(70, "Not here"))
         }
     }
+
+    /** Every cover: a dot. */
+    private val COVER = java.util.Base64.getDecoder().decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
     private fun loginOk(params: Map<String, String>): Boolean {
         params["p"]?.let { return it == password }

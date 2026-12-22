@@ -87,7 +87,9 @@ object MediaCache {
             val server = serverFactory(context)
             val cache = cache(context)
             cacheFactory(context) {
-                Follow(server.createDataSource()) { key -> ContentMetadata.getContentLength(cache.getContentMetadata(key)) }
+                Follow(server.createDataSource(),
+                    knownLength = { key -> ContentMetadata.getContentLength(cache.getContentMetadata(key)) },
+                    onDisk      = { key, position -> cache.isCached(key, position, 1) })
             }
         }
         return DataSource.Factory { factory.createDataSource() }
@@ -211,7 +213,12 @@ object MediaCache {
         val download = LiveDownload(PIECE_BYTES)
         val server = serverFactory(context)
         val source = cacheFactory(context) { Recording(server.createDataSource(), download) }.createDataSource()
-        val writer = CacheWriter(source, DataSpec.Builder().setUri(uri).setKey(key).build(), null, null)
+        // Saved in pieces as it comes (the player asks for that itself).  Up
+        // to 1.0.25 it wasn't, so nothing was on disk until the whole song
+        // was in: a song skipped to with more than a piece or two of it in
+        // was fetched again from the start, and the download not kept.
+        val song = DataSpec.Builder().setUri(uri).setKey(key).setFlags(DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION).build()
+        val writer = CacheWriter(source, song, null, null)
         live[key] = download
         var complete = false
         try {
@@ -258,7 +265,11 @@ object MediaCache {
      * (nothing), not by the server, which would transcode the whole song again to
      * send nothing.
      */
-    private class Follow(private val server: DataSource, private val knownLength: (String) -> Long) : DataSource {
+    private class Follow(
+        private val server: DataSource,
+        private val knownLength: (String) -> Long,
+        private val onDisk: (String, Long) -> Boolean
+    ) : DataSource {
         private var download: LiveDownload? = null
         private var pastEnd = false
         private var key: String? = null
@@ -276,6 +287,8 @@ object MediaCache {
         /** Closed by the player but held open (see [close]): what lets it go if it isn't taken up again. */
         private var held: ScheduledFuture<*>? = null
         private val lock = Any()
+        /** The place in the song the player was last sent back to the cache for (see [open]). */
+        private var sentBackAt = C.INDEX_UNSET.toLong()
 
         override fun addTransferListener(transferListener: TransferListener) = server.addTransferListener(transferListener)
 
@@ -310,6 +323,13 @@ object MediaCache {
             if (dataSpec.key != playingKey) {
                 holdOff(dataSpec.key)
                 if (follows(dataSpec)) return C.LENGTH_UNSET.toLong()
+            }
+            // The look-ahead saved this part of the song just after the cache
+            // was looked in for it: the player looks again (WaitForNetworkPolicy:
+            // straight away).  Once: if it's back, it isn't using the cache.
+            if (dataSpec.position != sentBackAt && dataSpec.key?.let { onDisk(it, dataSpec.position) } == true) {
+                sentBackAt = dataSpec.position
+                throw DownloadStopped()
             }
             key = dataSpec.key?.also { playerFetching.getOrPut(it) { AtomicInteger() }.incrementAndGet() }
             try {

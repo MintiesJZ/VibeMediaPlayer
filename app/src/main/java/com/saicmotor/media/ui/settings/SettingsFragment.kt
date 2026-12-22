@@ -212,7 +212,9 @@ class SettingsFragment : Fragment() {
                 b.status.setTextColor(ContextCompat.getColor(ctx, R.color.ink))
                 b.status.text = if (name.isBlank()) getString(R.string.settings_connected_plain)
                                 else getString(R.string.settings_connected, name)
-                if (goHomeIfConnected) b.root.postDelayed({ (activity as? Navigator)?.openHome() }, 900)
+                // Not behind another screen (Home pressed meanwhile): pages
+                // can't be changed there, and trying crashed the app.
+                if (goHomeIfConnected) b.root.postDelayed({ if (!isStateSaved) (activity as? Navigator)?.openHome() }, 900)
             }.onFailure { e ->
                 b.statusIcon.setImageResource(R.drawable.ic_alert)
                 b.statusIcon.imageTintList = ContextCompat.getColorStateList(ctx, R.color.ink_2)

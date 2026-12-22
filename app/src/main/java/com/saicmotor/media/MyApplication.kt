@@ -11,6 +11,8 @@ import androidx.appcompat.app.AppCompatDelegate
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import com.saicmotor.media.data.CoverLogin
+import com.saicmotor.media.data.DropUnreadableCovers
 import com.saicmotor.media.data.RetryWhenBusy
 import com.saicmotor.media.data.Storage
 import com.saicmotor.media.data.Library
@@ -43,18 +45,28 @@ class MyApplication : Application(), ImageLoaderFactory {
      * the car doesn't redownload them over mobile data every drive.  The
      * cache is in device-protected storage, so the car's menus get the cover
      * even right after the head unit boots.  A cover the server is too busy
-     * for is asked for again (see [RetryWhenBusy]).
+     * for is asked for again (see [RetryWhenBusy]), with the login as it is
+     * now ([CoverLogin]); an error message in place of one isn't kept
+     * ([DropUnreadableCovers]).
      */
-    override fun newImageLoader(): ImageLoader =
-        ImageLoader.Builder(this)
-            .okHttpClient { okhttp3.OkHttpClient.Builder().addInterceptor(RetryWhenBusy()).build() }
-            .respectCacheHeaders(false)
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(Storage.context(this).cacheDir.resolve("image_cache"))
+    override fun newImageLoader(): ImageLoader {
+        val disk by lazy {
+            DiskCache.Builder()
+                .directory(Storage.context(this).cacheDir.resolve("image_cache"))
+                .build()
+        }
+        return ImageLoader.Builder(this)
+            .okHttpClient {
+                okhttp3.OkHttpClient.Builder()
+                    .addInterceptor(CoverLogin(this))
+                    .addInterceptor(RetryWhenBusy())
                     .build()
             }
+            .respectCacheHeaders(false)
+            .diskCache { disk }
+            .components { add(DropUnreadableCovers { disk }) }
             .build()
+    }
 
     companion object {
         /**

@@ -19,7 +19,9 @@ data class NowPlaying(
     val artUri:     String?,
     val durationMs: Long,
     val albumId:    String?,
-    val artistId:   String?
+    val artistId:   String?,
+    /** The service has the cover (so it's on disk). */
+    val hasCover:   Boolean = false
 ) {
     val songId: String get() = mediaId.removePrefix(MediaService.SUBSONIC_SONG_PREFIX)
 
@@ -39,7 +41,8 @@ data class NowPlaying(
                               ?: m.getString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI))?.takeIf { it.isNotBlank() },
                 durationMs = m.getLong(MediaMetadataCompat.METADATA_KEY_DURATION),
                 albumId    = m.getString(MediaService.METADATA_ALBUM_ID)?.takeIf { it.isNotBlank() },
-                artistId   = m.getString(MediaService.METADATA_ARTIST_ID)?.takeIf { it.isNotBlank() }
+                artistId   = m.getString(MediaService.METADATA_ARTIST_ID)?.takeIf { it.isNotBlank() },
+                hasCover   = m.containsKey(MediaMetadataCompat.METADATA_KEY_ALBUM_ART)
             )
         }
     }

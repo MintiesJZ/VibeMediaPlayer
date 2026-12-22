@@ -32,6 +32,7 @@ import com.saicmotor.media.ui.common.Transport
 import com.saicmotor.media.voice.Clip
 import com.saicmotor.media.voice.Voice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -579,5 +580,171 @@ class Shots {
         override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { waiting += block }
         fun answer() { while (waiting.isNotEmpty()) waiting.removeFirst().run() }
         fun answerLatest() { waiting.removeLast().run() }
+    }
+
+    /**
+     * Home pressed while the car's still listening: the music carries on.
+     * (The microphone takes a moment to stop, and by then the screen had let
+     * go of the player: the music stayed paused.)
+     */
+    @Test fun search_by_voice_left_while_listening() {
+        nightMode(true); playing()
+        val music = FakeMusic(on = true)
+        val mic = object : com.saicmotor.media.voice.Microphone {
+            @Volatile var listening = false
+            override suspend fun listen(stop: () -> Boolean): Clip = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                listening = true
+                while (isActive) Thread.sleep(30)
+                Clip.NothingHeard
+            }
+        }
+        Voice.microphone = mic; Voice.music = music; Voice.speech = FakeSpeech("")
+        val a = launch().apply { show(MainActivity.Destination.SEARCH) }
+        settle()
+        a.findViewById<android.view.View>(com.saicmotor.media.R.id.mic).performClick()
+        val until = System.currentTimeMillis() + 5_000
+        while (!mic.listening && System.currentTimeMillis() < until) settle()
+        org.junit.Assert.assertEquals("paused to listen", listOf("pause"), music.calls)
+        activity!!.pause().stop()
+        org.junit.Assert.assertEquals("on again before the screen lets go of the player", listOf("pause", "play"), music.calls)
+        Thread.sleep(100)
+        settle()
+        org.junit.Assert.assertEquals("and only once", listOf("pause", "play"), music.calls)
+    }
+
+    /**
+     * Home pressed just after the server's first set up: the app goes to its
+     * own home page a moment later, which it can't do behind another screen.
+     * (It crashed, the music with it.)
+     */
+    @Test fun settings_first_set_up_then_left() {
+        nightMode(true); fake.configured = false
+        val a = launch()
+        a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.url).setText("music.example.com")
+        a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.username).setText("demo")
+        a.findViewById<android.widget.EditText>(com.saicmotor.media.R.id.password).setText("secret")
+        a.findViewById<android.view.View>(com.saicmotor.media.R.id.save).performClick()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+        org.junit.Assert.assertEquals("Connected to Navidrome 0.53.3",
+            a.findViewById<android.widget.TextView>(com.saicmotor.media.R.id.status).text.toString())
+        activity!!.pause().stop().saveInstanceState(android.os.Bundle())
+        settle()
+    }
+
+    // Covers, through the app's own image loader
+
+    /** A server that sends [replies] in turn (each a type and a body), noting what it's asked. */
+    private class CoverServer(vararg replies: Pair<String, ByteArray>) : AutoCloseable {
+        private val server = java.net.ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val url = "http://127.0.0.1:${server.localPort}"
+        init {
+            val left = java.util.concurrent.ConcurrentLinkedQueue(replies.toList())
+            Thread {
+                try {
+                    while (true) server.accept().use { socket ->
+                        val reader = socket.getInputStream().bufferedReader()
+                        var line = reader.readLine()
+                        asked += line
+                        while (!line.isNullOrEmpty()) line = reader.readLine()
+                        val (type, body) = left.poll() ?: ("text/plain" to ByteArray(0))
+                        socket.getOutputStream().apply {
+                            write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                            write(body); flush()
+                        }
+                    }
+                } catch (_: Exception) {}
+            }.apply { isDaemon = true; start() }
+        }
+        override fun close() = server.close()
+    }
+
+    private val png = java.io.ByteArrayOutputStream()
+        .also { FakeCovers.paint("al9", 64).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+
+    /** Loads a cover as the screens do. */
+    private fun ImageLoader.cover(url: String): ImageResult {
+        var result: ImageResult? = null
+        val key = com.saicmotor.media.ui.common.coverCacheKey(url)
+        enqueue(coil.request.ImageRequest.Builder(ApplicationProvider.getApplicationContext<Context>())
+            .data(url).size(64).diskCacheKey(key).memoryCacheKey(key)
+            .listener(onSuccess = { _, r -> result = r }, onError = { _, r -> result = r })
+            .build())
+        val until = System.currentTimeMillis() + 10_000
+        while (result == null && System.currentTimeMillis() < until) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) }
+        return result!!
+    }
+
+    private fun appsImageLoader() =
+        ApplicationProvider.getApplicationContext<com.saicmotor.media.MyApplication>().newImageLoader()
+
+    /**
+     * Navidrome couldn't draw a cover in time, and sends an error message (as
+     * its errors come: 200 OK, JSON): the cover's fetched the next time it's
+     * wanted.  (The message was kept as the cover, which stayed blank for
+     * good.)
+     */
+    @Test fun an_error_message_isnt_kept_as_the_cover() {
+        val error = """{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":0,"message":"context deadline exceeded"}}}"""
+        CoverServer("application/json" to error.toByteArray(), "image/png" to png).use { server ->
+            val url = "${server.url}/rest/getCoverArt?id=al-9&size=600&u=demo&t=token&s=salt"
+            val loader = appsImageLoader()
+            org.junit.Assert.assertTrue("no cover this time", loader.cover(url) is coil.request.ErrorResult)
+            val second = loader.cover(url)
+            org.junit.Assert.assertEquals("asked for again", 2, server.asked.size)
+            org.junit.Assert.assertTrue("there the next time: $second", second is SuccessResult)
+            loader.shutdown()
+        }
+    }
+
+    /**
+     * Covers of songs queued before the password was changed are asked for
+     * with the login as it is now.  (With the old one, they were refused.)
+     */
+    @Test fun covers_are_asked_for_with_the_login_as_it_is_now() {
+        CoverServer("image/png" to png).use { server ->
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            com.saicmotor.media.data.SubsonicSettings.save(ctx, com.saicmotor.media.data.SubsonicSettings.Config(server.url, "renamed", "changed"))
+            val loader = appsImageLoader()
+            loader.cover("${server.url}/rest/getCoverArt?id=al-9&size=600&u=demo&t=token&s=salt")
+            val asked = server.asked.single()
+            org.junit.Assert.assertTrue("the same cover: $asked", "id=al-9&size=600&" in asked)
+            org.junit.Assert.assertTrue("the login now: $asked", "u=renamed&" in asked && "u=demo" !in asked)
+            loader.shutdown()
+        }
+    }
+
+    /**
+     * The now-playing panel's cover couldn't be had (no signal): it's shown
+     * once the player has it, during that song.  (The panel stayed blank
+     * until the next song.)
+     */
+    @Test fun a_cover_that_comes_late_is_shown() {
+        nightMode(true)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        var signal = false
+        Coil.setImageLoader(ImageLoader.Builder(app).components {
+            add(Interceptor { chain ->
+                if (signal) SuccessResult(BitmapDrawable(app.resources, FakeCovers.paint("al21")), chain.request, DataSource.DISK)
+                else coil.request.ErrorResult(chain.request.error, chain.request, java.io.IOException("no signal"))
+            })
+        }.build())
+        fun song(art: Bitmap?) = NowPlaying.from(android.support.v4.media.MediaMetadataCompat.Builder()
+            .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_MEDIA_ID, "sub:s1")
+            .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_TITLE, "Pier Lights")
+            .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI, "fake://cover/al21")
+            .apply { if (art != null) putBitmap(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art) }
+            .build())
+        PlayerState.nowPlaying.value = song(null)
+        val a = launch()
+        // (The home page's albums have a view called cover each, too.)
+        val cover = a.findViewById<android.view.View>(com.saicmotor.media.R.id.panel)
+            .findViewById<android.widget.ImageView>(com.saicmotor.media.R.id.cover)
+        org.junit.Assert.assertFalse("blank", cover.drawable is BitmapDrawable)
+        signal = true
+        PlayerState.nowPlaying.value = song(FakeCovers.paint("al21", 320))
+        settle()
+        org.junit.Assert.assertTrue("shown: ${cover.drawable}", cover.drawable is BitmapDrawable ||
+            (cover.drawable as? coil.drawable.CrossfadeDrawable)?.end is BitmapDrawable)
     }
 }

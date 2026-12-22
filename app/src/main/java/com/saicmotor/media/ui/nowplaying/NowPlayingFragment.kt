@@ -43,6 +43,8 @@ class NowPlayingFragment : Fragment() {
 
     private var current: NowPlaying? = null
     private var shownArt: String? = null
+    /** [shownArt] couldn't be had. */
+    private var artFailed = false
     private var panelColor = Color.BLACK
     private var colorAnimator: ValueAnimator? = null
     private var userSeeking = false
@@ -132,7 +134,9 @@ class NowPlayingFragment : Fragment() {
 
 
         if (np.durationMs > 0) b.seek.max = np.durationMs.toInt()
-        if (np.artUri != shownArt || b.cover.drawable == null) {
+        // Again once the service has a cover that couldn't be had here (no
+        // signal as the song started): it stayed blank until the next song.
+        if (np.artUri != shownArt || b.cover.drawable == null || (artFailed && np.hasCover)) {
             shownArt = np.artUri
             loadArt(np.artUri)
         }
@@ -186,6 +190,7 @@ class NowPlayingFragment : Fragment() {
 
     private fun loadArt(url: String?) {
         val ctx = requireContext()
+        artFailed = false
         if (url == null) {
             b.cover.setImageResource(R.drawable.panel_placeholder)
             animatePanelTo(ContextCompat.getColor(ctx, R.color.panel_placeholder))
@@ -202,6 +207,7 @@ class NowPlayingFragment : Fragment() {
                     animatePanelTo(bitmap?.let(::panelColorFor) ?: ContextCompat.getColor(ctx, R.color.panel_placeholder))
                 },
                 onError = { _, _ ->
+                    artFailed = true
                     animatePanelTo(ContextCompat.getColor(ctx, R.color.panel_placeholder))
                 }
             )
