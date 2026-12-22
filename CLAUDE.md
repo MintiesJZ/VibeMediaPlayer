@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(64 service tests, 42 streaming tests, 3 for `LiveDownload`, 34 screenshot tests →
+(65 service tests, 42 streaming tests, 3 for `LiveDownload`, 34 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`)).
 What only the car can show (its launcher, the wheel, start-up) is checked in
 the car, over Wireless ADB.  (Up to 1.0.25 there were tests with the
@@ -309,8 +309,10 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   keys itself while the launcher hasn't connected to this run of it
   (`MediaService.launcherConnected`, set in `LauncherProxyService.onGetRoot`)
   and the music has the speakers, if no command came from the launcher in
-  0.5 s (`coverIgnoredKey`, as after STAR).  Held keys (fast-forward) and
-  the tile stay as they are until the restart.
+  0.5 s (`coverIgnoredKey`, as after STAR).  A key the app does itself
+  doesn't count as such a command: up to 1.0.26-pre1 it did, and a press in
+  the 0.5 s before it was lost (8 quick "nexts" skipped 6 songs).  Held
+  keys (fast-forward) and the tile stay as they are until the restart.
 - Other apps (YouTube) keep priority: external "play" is blocked while
   another session is playing.  This needs SmartTube's defaults: "Audio
   focus" on (else it doesn't take the speakers and the music plays on under

@@ -1053,6 +1053,28 @@ class ServiceTest {
         assertTrue("left to the launcher", s.player().playWhenReady)
     }
 
+    /**
+     * The same with the key pressed again and again, quickly: every press
+     * counts.  (Doing one press was taken for the launcher having acted on
+     * the next: 8 quick "nexts" in the car skipped 6 songs.)
+     */
+    @Test
+    fun everyQuickWheelPressCountsAfterAnUpdate() {
+        MediaService.launcherConnected = false
+        savePlayingState()
+        val s = service()
+        s.onStartCommand(Intent(app, MediaService::class.java).setAction(MediaService.ACTION_RESUME_AFTER_UPDATE), 0, 1)
+        waitFor { s.player().mediaItemCount > 0 && s.player().playWhenReady }
+
+        // Centre, three times: one lost shows as playing.
+        repeat(3) {
+            wheelKey(301, true); wheelKey(301, false)
+            idle(300)
+        }
+        idle(700)
+        assertFalse("three presses: paused, played, paused", s.player().playWhenReady)
+    }
+
     /** The radio takes the speakers after an update: the wheel's keys are its, not the music's. */
     @Test
     fun wheelKeysAfterAnUpdateAreLeftAloneOnceAnotherAppHasTheSpeakers() {

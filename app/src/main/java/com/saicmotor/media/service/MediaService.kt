@@ -535,7 +535,7 @@ class MediaService : MediaBrowserServiceCompat() {
         }
     }
 
-    /** When the music last got a play / pause / skip, from anyone (see [coverIgnoredKey]). */
+    /** When the music last got a play / pause / skip, from anyone else (see [coverIgnoredKey]). */
     private var lastTransportCommandAt = -1L
 
     /** Pauses / stops so far: a launcher "play" still waiting (see SessionCallback.onPlay) is dropped by a later one. */
@@ -584,7 +584,6 @@ class MediaService : MediaBrowserServiceCompat() {
             if (afterStar) Log.i(KEY_TAG, "The launcher ignored the wheel's $name key (after a STAR press): doing it here")
             else Log.i(KEY_TAG, "The wheel's $name key went to the app from before the update (the launcher " +
                                 "connects once, as it starts): doing it here")
-            lastTransportCommandAt = SystemClock.elapsedRealtime()
             val other = wheelTarget()
             when {
                 code == SWC_CENTER && other != null -> toggleOther(other)
