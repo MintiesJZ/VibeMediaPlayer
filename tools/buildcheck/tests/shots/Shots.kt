@@ -33,6 +33,7 @@ import com.saicmotor.media.voice.Clip
 import com.saicmotor.media.voice.Voice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -913,5 +914,103 @@ class Shots {
         settle()
         org.junit.Assert.assertTrue("shown: ${cover.drawable}", cover.drawable is BitmapDrawable ||
             (cover.drawable as? coil.drawable.CrossfadeDrawable)?.end is BitmapDrawable)
+    }
+
+    private fun MainActivity.panelCover(): android.widget.ImageView =
+        findViewById<android.view.View>(com.saicmotor.media.R.id.panel).findViewById(com.saicmotor.media.R.id.cover)
+
+    /**
+     * On to a song with no cover while the last one's is still on its way:
+     * the panel stays without one.  (The last song's cover turned up on it.)
+     */
+    @Test fun a_song_with_no_cover_isnt_shown_the_last_ones() {
+        nightMode(true); playing()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val coming = kotlinx.coroutines.CompletableDeferred<Unit>()
+        Coil.setImageLoader(ImageLoader.Builder(app).components {
+            add(Interceptor { chain ->
+                coming.await()
+                SuccessResult(BitmapDrawable(app.resources, FakeCovers.paint("al21")), chain.request, DataSource.NETWORK)
+            })
+        }.build())
+        val a = launch()
+        PlayerState.nowPlaying.value = PlayerState.nowPlaying.value!!.copy(mediaId = "sub:s2", title = "Pier Lights", artUri = null)
+        settle()
+        val none = a.panelCover().drawable
+        coming.complete(Unit)
+        settle()
+        org.junit.Assert.assertSame("still no cover", none, a.panelCover().drawable)
+    }
+
+    /**
+     * The song ends while the seek bar's held: letting go leaves the next
+     * one alone.  (It was sent to where the last one's bar had been.)
+     */
+    @Test fun the_seek_bar_held_as_the_song_changes() {
+        nightMode(true); playing()
+        val a = launch()
+        val seeks = mutableListOf<Long>()
+        com.saicmotor.media.ui.common.Playback.controller = controllerNoting(seeks)
+        val bar = a.findViewById<android.widget.SeekBar>(com.saicmotor.media.R.id.seek)
+        fun touch(action: Int, across: Float) {
+            val now = android.os.SystemClock.uptimeMillis()
+            bar.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, action, bar.width * across, bar.height / 2f, 0))
+        }
+        touch(android.view.MotionEvent.ACTION_DOWN, 0.5f)
+        touch(android.view.MotionEvent.ACTION_MOVE, 0.6f)
+        touch(android.view.MotionEvent.ACTION_UP, 0.6f)
+        org.junit.Assert.assertEquals("dragged in the song: gone to", 1, seeks.size)
+        touch(android.view.MotionEvent.ACTION_DOWN, 0.9f)
+        touch(android.view.MotionEvent.ACTION_MOVE, 0.95f)
+        PlayerState.nowPlaying.value = PlayerState.nowPlaying.value!!.copy(mediaId = "sub:s2", title = "Pier Lights")
+        settle()
+        touch(android.view.MotionEvent.ACTION_UP, 0.95f)
+        org.junit.Assert.assertEquals("the next song's left alone", 1, seeks.size)
+        com.saicmotor.media.ui.common.Playback.controller = null
+    }
+
+    /** Search opened and left again in the same moment: nothing's waiting to bring its keyboard up.  (It crashed.) */
+    @Test fun search_left_at_once() {
+        nightMode(true); playing()
+        val a = launch()
+        a.show(MainActivity.Destination.SEARCH)
+        a.supportFragmentManager.executePendingTransactions()
+        a.show(MainActivity.Destination.HOME)
+        a.supportFragmentManager.executePendingTransactions()
+        settle()
+    }
+
+    /** Lists still coming from the old server when another's set up aren't shown as the new one's. */
+    @Test fun the_old_servers_lists_arent_kept_for_the_new_one() {
+        val slow = Slow()
+        Library.io = slow
+        val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined)
+        fun ask(): () -> String {
+            var got = ""
+            scope.launch { got = Library.load("name") { serverName!! } }
+            return { got }
+        }
+        val old = ask()
+        Library.clearCache()
+        slow.answer()
+        org.junit.Assert.assertEquals("music.example.com", old())
+        Library.source = object : LibrarySource by fake { override val serverName get() = "new.example.com" }
+        val new = ask()
+        slow.answer()
+        org.junit.Assert.assertEquals("new.example.com", new())
+    }
+
+    /** An album where only some songs say which disc they're on: no "Disc 0". */
+    @Test fun an_album_with_some_discs_unknown() {
+        nightMode(true); playing()
+        val songs = Sample.songs(21)
+        Library.source = object : LibrarySource by fake {
+            override fun album(id: String) = SubsonicAlbumDetail(Sample.albums[21], songs.mapIndexed { i, s -> s.copy(disc = if (i < 3) 0 else 1 + i / 7) })
+        }
+        val a = launch().apply { openAlbum("al21") }
+        settle()
+        val adapter = a.findViewById<androidx.recyclerview.widget.RecyclerView>(com.saicmotor.media.R.id.list).adapter as com.saicmotor.media.ui.common.RowsAdapter
+        org.junit.Assert.assertEquals(listOf("Disc 1", "Disc 2"),
+            adapter.currentList.filterIsInstance<com.saicmotor.media.ui.common.Row.Heading>().map { it.text })
     }
 }

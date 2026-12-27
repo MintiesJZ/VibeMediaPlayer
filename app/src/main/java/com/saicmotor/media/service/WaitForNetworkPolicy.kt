@@ -8,6 +8,7 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import java.io.EOFException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException
@@ -21,8 +22,8 @@ import java.net.UnknownHostException
  * [NETWORK_RETRY_MS] while showing "buffering", so the song starts within a
  * second or two of the server being reachable (ExoPlayer's default gives up
  * after a few quick tries).  A song that doesn't exist, or a refused login:
- * reported at once.  Anything else (an error instead of the song, a song that
- * can't be read): reported after a few tries.
+ * reported at once, as is a song that can't be read.  Anything else (an error
+ * instead of the song): reported after a few tries.
  */
 @OptIn(UnstableApi::class)
 class WaitForNetworkPolicy : DefaultLoadErrorHandlingPolicy() {
@@ -48,6 +49,9 @@ class WaitForNetworkPolicy : DefaultLoadErrorHandlingPolicy() {
             httpCode != null -> C.TIME_UNSET   // 4xx: missing / not allowed, no point waiting
             isConnectionProblem(e) ->
                 if (info.errorCount > MAX_WAIT_RETRIES) C.TIME_UNSET else NETWORK_RETRY_MS
+            // Stops in the middle of something (not a dropped connection,
+            // which says so): it will again.  See MediaService.cantBeRead.
+            e is EOFException -> C.TIME_UNSET
             info.errorCount > OTHER_RETRIES -> C.TIME_UNSET
             else -> super.getRetryDelayMsFor(info)
         }

@@ -37,6 +37,7 @@ import androidx.media.MediaBrowserServiceCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -45,7 +46,11 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.ShuffleOrder
+import androidx.media3.exoplayer.upstream.Loader
 import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
@@ -68,11 +73,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.EOFException
+import java.io.IOException
 import kotlin.random.Random
 
 /**
@@ -304,6 +315,8 @@ class MediaService : MediaBrowserServiceCompat() {
         private const val LIBRARY_TRIM_AFTER  = 150
         private const val LIBRARY_KEEP_BEHIND = 25
         private const val GENRE_BATCH         = 200
+        /** An artist's albums are asked for this many at a time. */
+        private const val ALBUMS_AT_ONCE      = 4
 
         /** Queue published to the screen: this many before the current track, and after. */
         private const val QUEUE_BEHIND = 20
@@ -329,6 +342,8 @@ class MediaService : MediaBrowserServiceCompat() {
         private const val LOGIN_RETRY_MS     = 15_000L
         /** No network (tunnel, car park, modem still starting): keep trying this often, rather than skipping songs that can't load either. */
         private const val NETWORK_RETRY_MS   = 4_000L
+        /** Music chosen with no connection is asked for this long. */
+        private const val CHOICE_WAIT_MS     = 60_000L
 
         /** Songs downloaded ahead of the one playing, and covers fetched ahead.
          *  Ten, so a run of skips still lands on songs that are already here
@@ -355,6 +370,8 @@ class MediaService : MediaBrowserServiceCompat() {
 
         /** How far ahead the player reads (see the load control in onCreate). */
         private const val MAX_BUFFER_MS = 10 * 60_000
+        /** After running dry the player plays on once it has this much in hand. */
+        private const val REBUFFER_MS = 5_000
         /** A song still streaming is skipped through up to this far short of what's come in. */
         private const val STREAM_SKIP_MARGIN_MS = 3_000L
 
@@ -381,6 +398,8 @@ class MediaService : MediaBrowserServiceCompat() {
     private var queueGeneration = 0
     private var libraryTopUpInFlight = false
     private var streamRetries = 0
+    /** The last song that couldn't be read, and so was fetched again (see [recoverFromError]). */
+    private var fetchedAgain: String? = null
     private var snapshotJob: Job? = null
 
     // No network
@@ -416,6 +435,7 @@ class MediaService : MediaBrowserServiceCompat() {
 
     // Play reporting (scrobbling)
 
+    /** When the song first played (0: it hasn't yet). */
     private var playStartedAt = 0L
     private var playReported  = false
     /** The song Navidrome was last told is "now playing". */
@@ -804,7 +824,7 @@ class MediaService : MediaBrowserServiceCompat() {
                     // started over from 0:00 the next time the car started.
                     // Start / restart thresholds are the defaults: lower
                     // ones made a weak signal stutter (play 3 s, stop 5 s, …).
-                    .setBufferDurationsMs(50_000, MAX_BUFFER_MS, 2_500, 5_000)
+                    .setBufferDurationsMs(50_000, MAX_BUFFER_MS, 2_500, REBUFFER_MS)
                     .setTargetBufferBytes(32 * 1024 * 1024)
                     .build()
             )
@@ -820,6 +840,7 @@ class MediaService : MediaBrowserServiceCompat() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         player.addListener(playerListener)
+        player.addAnalyticsListener(loadListener)
 
         session = MediaSessionCompat(this, "MediaService").apply {
             setFlags(SESSION_FLAGS)
@@ -1058,6 +1079,7 @@ class MediaService : MediaBrowserServiceCompat() {
         }
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (settingQueue) return
+            if (playbackState != Player.STATE_ENDED) nextBatch?.cancel()
             if (playbackState == Player.STATE_READY) {
                 traceSongLoaded()
                 streamRetries = 0
@@ -1127,6 +1149,25 @@ class MediaService : MediaBrowserServiceCompat() {
     }
 
     /**
+     * With only a few seconds of a song left (skipped nearly to its end), the
+     * player waits for some of the next one before it plays on.  If that one
+     * can't be loaded, it waited for good, "playing" in silence: on to it
+     * now, so that what's wrong with it is seen to ([recoverFromError]).
+     */
+    private val loadListener = object : AnalyticsListener {
+        override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
+                                 mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) {
+            // (wasCanceled: it isn't being tried again.)
+            if (!wasCanceled || eventTime.windowIndex == player.currentMediaItemIndex) return
+            if (player.playbackState == Player.STATE_BUFFERING && currentFullyBuffered() &&
+                player.bufferedPosition - player.currentPosition < REBUFFER_MS) {
+                Log.i(TAG, "The next song can't be loaded, and this one's all but over: on to the next")
+                player.seekToNextMediaItem()
+            }
+        }
+    }
+
+    /**
      * Puts the song to start with in the player, on its own, and tells the
      * player to load it: the first step of [playQueue], which puts the rest
      * of the queue around it and sees to everything else while it loads.
@@ -1189,6 +1230,10 @@ class MediaService : MediaBrowserServiceCompat() {
         }
         return false
     }
+
+    /** True if the player got the song but can't make music of it: a damaged copy, or a kind of file it doesn't know. */
+    private fun cantBeRead(error: PlaybackException): Boolean =
+        error.cause.let { it is ParserException || it is EOFException || it is Loader.UnexpectedLoaderException }
 
     private fun networkAvailable(): Boolean = try {
         val cm = getSystemService(ConnectivityManager::class.java)
@@ -1282,6 +1327,28 @@ class MediaService : MediaBrowserServiceCompat() {
             serviceScope.launch {
                 delay(LOGIN_RETRY_MS)
                 if (generation != queueGeneration || player.playerError == null) return@launch
+                player.prepare()
+            }
+            return
+        }
+        if (cantBeRead(error)) {
+            // Fetched again, once: the copy on disk may be damaged, or the
+            // server may have stopped short.  Then skipped, with nothing kept.
+            // (It was tried four times more, as it was on disk: half a minute
+            // of silence, every time the song came up.)
+            val id = player.currentMediaItem?.mediaId ?: return
+            endNetworkWait()
+            streamRetries = 0
+            MediaCache.drop(this, id)
+            precached -= id
+            if (fetchedAgain != id) {
+                Log.w(TAG, "The song can't be read; fetching it again")
+                fetchedAgain = id
+                player.prepare()
+            } else if (player.hasNextMediaItem()) {
+                Log.w(TAG, "The song can't be read; skipping")
+                downloadFailures[id] = MAX_DOWNLOAD_FAILURES   // not downloaded again for this queue
+                player.seekToNextMediaItem()
                 player.prepare()
             }
             return
@@ -1854,6 +1921,9 @@ class MediaService : MediaBrowserServiceCompat() {
             pauseCommands++
             cancelStartupAction()
             stopFastSeek()
+            // Paused too: it was still meant to be playing, so music on its
+            // way from the server, or the end of a navigation prompt, started it.
+            userPause()
             player.stop()
         }
         /** A wheel key for the app being watched (YouTube): skips and seeks leave our queue alone. */
@@ -1944,7 +2014,7 @@ class MediaService : MediaBrowserServiceCompat() {
 
     /** A new song started: tell Navidrome it's "now playing". */
     private fun startPlayReport(item: MediaItem?) {
-        playStartedAt = System.currentTimeMillis()
+        playStartedAt = 0L
         // Picked up part-way (the car starting again), past the point where
         // a play is reported: it was reported before the car was switched
         // off.  (It used to be reported again at every start.)
@@ -1963,6 +2033,9 @@ class MediaService : MediaBrowserServiceCompat() {
      * network is up.
      */
     private fun sendNowPlaying() {
+        // (Up to 1.0.26 it was when the song came up: put back paused as the
+        // car started, and played an hour later, it was an hour out.)
+        if (playStartedAt == 0L) playStartedAt = System.currentTimeMillis()
         val songId = player.currentMediaItem?.mediaId?.takeIf { it.startsWith(SUBSONIC_SONG_PREFIX) }
             ?.removePrefix(SUBSONIC_SONG_PREFIX) ?: return
         if (songId == nowPlayingSentFor) return
@@ -2191,6 +2264,28 @@ class MediaService : MediaBrowserServiceCompat() {
         val latest get() = number == choices
         /** Not paused since: it plays when it comes.  (It started by itself after a pause, or over the radio.) */
         val plays get() = pauses == pausesBefore
+
+        /**
+         * What [ask] gets from the server.  With no connection it asks again
+         * every few seconds, for a minute.  (It asked once: music chosen in a
+         * dead spot was never heard of again.)  Null if it couldn't be had, or
+         * something else has been chosen since.
+         */
+        suspend fun <T> fetch(ask: suspend () -> T): T? {
+            val until = SystemClock.elapsedRealtime() + CHOICE_WAIT_MS
+            while (latest) {
+                try {
+                    return ask().takeIf { latest }
+                } catch (e: SubsonicException) {
+                    if (e.kind != SubsonicException.Kind.NETWORK || SystemClock.elapsedRealtime() >= until) {
+                        Log.w(TAG, "Couldn't get what was chosen from the server: ${e.kind}")
+                        return null
+                    }
+                }
+                delay(NETWORK_RETRY_MS)
+            }
+            return null
+        }
     }
 
     private fun playFromMediaId(mediaId: String, extras: Bundle?) {
@@ -2204,7 +2299,7 @@ class MediaService : MediaBrowserServiceCompat() {
             val durationHint = extras?.getLong(X_DURATION, -1L)?.takeIf { it > 0 }
             if (parentId != null) {
                 // Build the whole queue from the browse parent so next/previous work.
-                val items = playableChildren(parentId)
+                val items = choice.fetch { playableChildren(parentId) }.orEmpty()
                 if (!choice.latest) return@launch
                 val start = items.indexOfFirst { it.mediaId == mediaId }
                 if (start >= 0) {
@@ -2214,7 +2309,7 @@ class MediaService : MediaBrowserServiceCompat() {
             }
             // Fallback: a single song (e.g. picked in the launcher, which doesn't
             // pass back the details we attached when it browsed).
-            val item = resolveMediaItem(mediaId, extras) ?: lookUpSong(mediaId) ?: return@launch
+            val item = resolveMediaItem(mediaId, extras) ?: choice.fetch { lookUpSong(mediaId) } ?: return@launch
             if (!choice.latest) return@launch
             playQueue(listOf(item), 0, 0L, ResumeStore.QueueKind.SINGLE, null, durationHint, play = choice.plays)
         }
@@ -2228,7 +2323,7 @@ class MediaService : MediaBrowserServiceCompat() {
     private fun playAll(parentId: String, shuffle: Boolean?, startSongMediaId: String?) {
         val choice = Choice()
         serviceScope.launch {
-            val items = playableChildren(parentId)
+            val items = choice.fetch { playableChildren(parentId) }.orEmpty()
             if (items.isEmpty() || !choice.latest) return@launch
             if (shuffle != null) player.shuffleModeEnabled = shuffle
             val start = when {
@@ -2240,10 +2335,10 @@ class MediaService : MediaBrowserServiceCompat() {
         }
     }
 
-    /** The playable children of a browse node, ready for ExoPlayer. */
+    /** The playable children of a browse node, ready for ExoPlayer.  Throws [SubsonicException] if they can't be had. */
     private suspend fun playableChildren(parentId: String): List<MediaItem> {
         val cfg = subsonicCfg() ?: return emptyList()
-        return loadChildren(parentId)
+        return fetchChildren(parentId)
             .filter { it.isPlayable && it.mediaId != SHUFFLE_ALL_ID }
             .mapNotNull { child -> child.mediaId?.let { resolveMediaItem(it, child.description.extras, cfg) } }
     }
@@ -2269,6 +2364,7 @@ class MediaService : MediaBrowserServiceCompat() {
         queueGeneration++
         queueKind     = kind
         streamRetries = 0
+        fetchedAgain  = null
         downloadFailures.clear()
         endNetworkWait()
         stopFastSeek()
@@ -2373,15 +2469,33 @@ class MediaService : MediaBrowserServiceCompat() {
         }
     }
 
+    /** A library shuffle that has ended, waiting for its next songs; over if anything's played meanwhile. */
+    private var nextBatch: Job? = null
+
+    /**
+     * Library shuffle never really ends: deal a fresh batch, once there's a
+     * signal (it was asked for once, and with none the music stayed off).
+     * Paused, or the speakers lost for good, meanwhile: it comes in paused
+     * (it took the speakers back from the radio).
+     */
     private fun onQueueEnded() {
-        if (queueKind == ResumeStore.QueueKind.LIBRARY && mediaFocusRequest != null) {
-            // Library shuffle never really ends: deal a fresh batch.
-            val generation = queueGeneration
-            serviceScope.launch {
-                val items = buildLibraryBatch()
-                if (generation == queueGeneration && items.isNotEmpty()) {
-                    playQueue(items, 0, 0L, ResumeStore.QueueKind.LIBRARY, null)
+        if (queueKind != ResumeStore.QueueKind.LIBRARY || mediaFocusRequest == null) return
+        val generation = queueGeneration
+        val pausesBefore = pauses
+        nextBatch?.cancel()
+        nextBatch = serviceScope.launch {
+            while (generation == queueGeneration) {
+                val items = try {
+                    buildLibraryBatch()
+                } catch (e: SubsonicException) {
+                    if (e.kind != SubsonicException.Kind.NETWORK) return@launch
+                    delay(NETWORK_RETRY_MS)
+                    continue
                 }
+                if (generation == queueGeneration && items.isNotEmpty()) {
+                    playQueue(items, 0, 0L, ResumeStore.QueueKind.LIBRARY, null, play = pauses == pausesBefore)
+                }
+                return@launch
             }
         }
     }
@@ -2398,9 +2512,11 @@ class MediaService : MediaBrowserServiceCompat() {
      */
     private suspend fun startLibraryShuffle(first: MediaItem? = null, firstPositionMs: Long = 0L, choice: Choice? = null): Boolean {
         val generation = queueGeneration
-        val rest = buildLibraryBatch(setOfNotNull(first?.mediaId))
+        val exclude = setOfNotNull(first?.mediaId)
+        val rest = (if (choice != null) choice.fetch { buildLibraryBatch(exclude) }
+                    else try { buildLibraryBatch(exclude) } catch (_: SubsonicException) { null }).orEmpty()
         // The driver started something else while we were fetching.
-        if (generation != queueGeneration || choice?.latest == false) return true
+        if (if (choice != null) !choice.latest else generation != queueGeneration) return true
         val queue = listOfNotNull(first) + rest
         if (queue.isEmpty()) {
             Log.w(TAG, "Shuffle all: nothing to play")
@@ -2411,11 +2527,11 @@ class MediaService : MediaBrowserServiceCompat() {
         return true
     }
 
+    /** Random songs from the library.  Throws [SubsonicException] if they can't be had. */
     private suspend fun buildLibraryBatch(exclude: Set<String> = emptySet()): List<MediaItem> =
         withContext(Dispatchers.IO) {
             val cfg = subsonicCfg() ?: return@withContext emptyList()
-            val songs = try { SubsonicClient.getRandomSongs(cfg, LIBRARY_BATCH) } catch (_: SubsonicException) { emptyList() }
-            songItems(cfg, songs)
+            songItems(cfg, SubsonicClient.getRandomSongs(cfg, LIBRARY_BATCH))
                 .filter { it.mediaId !in exclude }
                 .mapNotNull { child -> child.mediaId?.let { resolveMediaItem(it, child.description.extras, cfg) } }
         }
@@ -2432,7 +2548,8 @@ class MediaService : MediaBrowserServiceCompat() {
         val queued = (0 until player.mediaItemCount).mapTo(HashSet()) { player.getMediaItemAt(it).mediaId }
         serviceScope.launch {
             try {
-                val more = buildLibraryBatch(queued)
+                // (Couldn't be had: asked for again at the next song.)
+                val more = try { buildLibraryBatch(queued) } catch (_: SubsonicException) { return@launch }
                 if (generation != queueGeneration || more.isEmpty()) return@launch
                 // Drop songs long since played so the queue doesn't grow forever.
                 val current = player.currentMediaItemIndex
@@ -2851,7 +2968,11 @@ class MediaService : MediaBrowserServiceCompat() {
         return when (saved.kind) {
             ResumeStore.QueueKind.BROWSE -> {
                 val parent = saved.parentId ?: return resumeSingle(saved)
-                val items = playableChildren(parent)
+                val items = try { playableChildren(parent) } catch (e: SubsonicException) {
+                    // The signal went again: not gone, asked for again.
+                    if (e.kind == SubsonicException.Kind.NETWORK) return Restore.NOT_READY
+                    emptyList()
+                }
                 if (items.isEmpty()) return Restore.GONE
                 val index = items.indexOfFirst { it.mediaId == item?.mediaId }
                 playQueue(items, maxOf(index, 0), if (index >= 0) saved.positionMs else 0L,
@@ -2872,12 +2993,11 @@ class MediaService : MediaBrowserServiceCompat() {
         return Restore.PLAYED
     }
 
-    /** Fetches a song's details from the server and makes it playable. */
+    /** Fetches a song's details from the server and makes it playable.  Throws [SubsonicException] if they can't be had. */
     private suspend fun lookUpSong(mediaId: String): MediaItem? = withContext(Dispatchers.IO) {
         if (!mediaId.startsWith(SUBSONIC_SONG_PREFIX)) return@withContext null
         val cfg = subsonicCfg() ?: return@withContext null
-        val song = try { SubsonicClient.getSong(cfg, mediaId.removePrefix(SUBSONIC_SONG_PREFIX)) }
-                   catch (_: SubsonicException) { return@withContext null }
+        val song = SubsonicClient.getSong(cfg, mediaId.removePrefix(SUBSONIC_SONG_PREFIX))
         songItems(cfg, listOf(song)).firstOrNull()?.let { resolveMediaItem(mediaId, it.description.extras, cfg) }
     }
 
@@ -2951,53 +3071,77 @@ class MediaService : MediaBrowserServiceCompat() {
         else super.onCustomAction(action, extras, result)
     }
 
+    /** For the car's own apps to browse: nothing, if it can't be had. */
     private suspend fun loadChildren(parentId: String): MutableList<MediaBrowserCompat.MediaItem> =
+        try {
+            fetchChildren(parentId)
+        } catch (e: SubsonicException) {
+            Log.w(TAG, "Couldn't load $parentId: ${e.kind}")
+            mutableListOf()
+        }
+
+    /** What's under a browse node.  Throws [SubsonicException] if it can't be had. */
+    private suspend fun fetchChildren(parentId: String): MutableList<MediaBrowserCompat.MediaItem> =
         withContext(Dispatchers.IO) {
             if (parentId == ROOT_ID || parentId == ONLINE_ROOT) return@withContext categoryItems()
             val cfg = subsonicCfg() ?: return@withContext mutableListOf()
-            try {
-                when {
-                    parentId == ARTISTS_ID   -> SubsonicClient.getArtists(cfg).map { a ->
-                        browsable(artistNodeId(a.id), a.name, null, cover(cfg, a.coverArt))
-                    }.toMutableList()
-                    parentId == ALBUMS_ID    -> albumItems(cfg, SubsonicClient.getAllAlbums(cfg))
-                    parentId == NEWEST_ID    -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "newest", 100))
-                    parentId == RECENT_ID    -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "recent", 100))
-                    parentId == FREQUENT_ID  -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "frequent", 100))
-                    parentId == GENRES_ID    -> genreItems(SubsonicClient.getGenres(cfg))
-                    parentId.startsWith(ALBUM_PREFIX) ->
-                        songItems(cfg, SubsonicClient.getAlbum(cfg, parentId.removePrefix(ALBUM_PREFIX)).songs)
-                    parentId.startsWith(ARTIST_SONGS_PREFIX) ->
-                        songItems(cfg, artistSongs(cfg, parentId.removePrefix(ARTIST_SONGS_PREFIX)))
-                    parentId.startsWith(ARTIST_PREFIX) ->
-                        albumItems(cfg, SubsonicClient.getArtist(cfg, parentId.removePrefix(ARTIST_PREFIX)).albums)
-                    parentId.startsWith(GENRE_SONGS_PREFIX) -> songItems(cfg,
-                        SubsonicClient.getRandomSongs(cfg, GENRE_BATCH, Uri.decode(parentId.removePrefix(GENRE_SONGS_PREFIX))))
-                    parentId.startsWith(GENRE_PREFIX) -> albumItems(cfg,
-                        SubsonicClient.getAllAlbums(cfg, "byGenre", Uri.decode(parentId.removePrefix(GENRE_PREFIX))))
-                    parentId.startsWith(SEARCH_PREFIX) -> {
-                        val query = Uri.decode(parentId.removePrefix(SEARCH_PREFIX)).trim()
-                        if (query.isEmpty()) mutableListOf() else {
-                            val found = SubsonicClient.search(cfg, query)
-                            (found.artists.map { a -> browsable(artistNodeId(a.id), a.name, "Artist", cover(cfg, a.coverArt)) } +
-                             albumItems(cfg, found.albums) + songItems(cfg, found.songs)).toMutableList()
-                        }
+            when {
+                parentId == ARTISTS_ID   -> SubsonicClient.getArtists(cfg).map { a ->
+                    browsable(artistNodeId(a.id), a.name, null, cover(cfg, a.coverArt))
+                }.toMutableList()
+                parentId == ALBUMS_ID    -> albumItems(cfg, SubsonicClient.getAllAlbums(cfg))
+                parentId == NEWEST_ID    -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "newest", 100))
+                parentId == RECENT_ID    -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "recent", 100))
+                parentId == FREQUENT_ID  -> albumItems(cfg, SubsonicClient.getAlbumList(cfg, "frequent", 100))
+                parentId == GENRES_ID    -> genreItems(SubsonicClient.getGenres(cfg))
+                parentId.startsWith(ALBUM_PREFIX) ->
+                    songItems(cfg, SubsonicClient.getAlbum(cfg, parentId.removePrefix(ALBUM_PREFIX)).songs)
+                parentId.startsWith(ARTIST_SONGS_PREFIX) ->
+                    songItems(cfg, artistSongs(cfg, parentId.removePrefix(ARTIST_SONGS_PREFIX)))
+                parentId.startsWith(ARTIST_PREFIX) ->
+                    albumItems(cfg, SubsonicClient.getArtist(cfg, parentId.removePrefix(ARTIST_PREFIX)).albums)
+                parentId.startsWith(GENRE_SONGS_PREFIX) -> songItems(cfg,
+                    SubsonicClient.getRandomSongs(cfg, GENRE_BATCH, Uri.decode(parentId.removePrefix(GENRE_SONGS_PREFIX))))
+                parentId.startsWith(GENRE_PREFIX) -> albumItems(cfg,
+                    SubsonicClient.getAllAlbums(cfg, "byGenre", Uri.decode(parentId.removePrefix(GENRE_PREFIX))))
+                parentId.startsWith(SEARCH_PREFIX) -> {
+                    val query = Uri.decode(parentId.removePrefix(SEARCH_PREFIX)).trim()
+                    if (query.isEmpty()) mutableListOf() else {
+                        val found = SubsonicClient.search(cfg, query)
+                        (found.artists.map { a -> browsable(artistNodeId(a.id), a.name, "Artist", cover(cfg, a.coverArt)) } +
+                         albumItems(cfg, found.albums) + songItems(cfg, found.songs)).toMutableList()
                     }
-                    else -> mutableListOf()
                 }
-            } catch (e: SubsonicException) {
-                Log.w(TAG, "Couldn't load $parentId: ${e.kind}")
-                mutableListOf()
+                else -> mutableListOf()
             }
         }
 
-    /** Every song by an artist: albums oldest first, each in track order. */
-    private fun artistSongs(cfg: SubsonicSettings.Config, artistId: String): List<SubsonicSong> =
+    /**
+     * Every song by an artist: albums oldest first, each in track order.
+     * They're asked for a few at a time (one after another was seconds for a
+     * dozen albums on mobile data), and one that doesn't come is asked for
+     * again, not left out.
+     */
+    private suspend fun artistSongs(cfg: SubsonicSettings.Config, artistId: String): List<SubsonicSong> = coroutineScope {
+        val turns = Semaphore(ALBUMS_AT_ONCE)
         SubsonicClient.getArtist(cfg, artistId).albums
             .sortedWith(compareBy({ it.year }, { it.name.lowercase() }))
-            .flatMap { album ->
-                try { SubsonicClient.getAlbum(cfg, album.id).songs } catch (_: SubsonicException) { emptyList() }
+            .map { album -> async { turns.withPermit { albumSongs(cfg, album.id) } } }
+            .awaitAll().flatten()
+    }
+
+    /** None for an album the server won't give; throws if there's no reaching it, the second time either. */
+    private fun albumSongs(cfg: SubsonicSettings.Config, albumId: String): List<SubsonicSong> {
+        repeat(2) { attempt ->
+            try {
+                return SubsonicClient.getAlbum(cfg, albumId).songs
+            } catch (e: SubsonicException) {
+                if (e.kind != SubsonicException.Kind.NETWORK) return emptyList()
+                if (attempt > 0) throw e
             }
+        }
+        return emptyList()
+    }
 
     /** The genres with albums, A to Z, each with how many ("3 albums"). */
     private fun genreItems(genres: List<SubsonicGenre>): MutableList<MediaBrowserCompat.MediaItem> =

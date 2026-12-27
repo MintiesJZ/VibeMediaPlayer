@@ -52,6 +52,8 @@ class FakeNavidrome : AutoCloseable {
         data class SubsonicError(val code: Int, val message: String) : Reply()
         /** At its limit of transcodes running at once (Navidrome's Transcoding.MaxConcurrent): 429, try again in 5 s. */
         object Busy : Reply() { override fun toString() = "Busy" }
+        /** A kind of sound file the player can't read (a song sent as it is, untranscoded). */
+        data class Unreadable(val bytes: Int) : Reply()
     }
 
     data class Request(val endpoint: String, val params: Map<String, String>, val range: String?) {
@@ -75,6 +77,8 @@ class FakeNavidrome : AutoCloseable {
     @Volatile var beforeAlbum: (String) -> Unit = {}
     /** The same for a batch of random songs. */
     @Volatile var beforeRandomSongs: () -> Unit = {}
+    /** The artist's albums, by id, and what's on each.  (Any other album has every song.) */
+    val albums = LinkedHashMap<String, List<Song>>()
     /** How each request for a song is answered, by the song's place (0, 1, …) and how many times it's been asked for (1, 2, …). */
     @Volatile var plan: (song: Int, attempt: Int) -> Reply = { _, _ -> Reply.Whole }
 
@@ -162,7 +166,9 @@ class FakeNavidrome : AutoCloseable {
                 ?: json(out, error(70, "Song not found"))
             "getRandomSongs" -> beforeRandomSongs().let { json(out, "\"randomSongs\":{\"song\":[${songs.values.joinToString(",") { songJson(it) }}]}") }
             "getAlbum" -> beforeAlbum(params["id"].orEmpty()).let { json(out, "\"album\":{\"id\":\"al1\",\"name\":\"Album\",\"artist\":\"Artist\",\"song\":[" +
-                songs.values.joinToString(",") { songJson(it) } + "]}") }
+                (albums[params["id"]] ?: songs.values).joinToString(",") { songJson(it) } + "]}") }
+            "getArtist" -> json(out, "\"artist\":{\"id\":\"ar1\",\"name\":\"Artist\",\"album\":[" +
+                albums.keys.joinToString(",") { """{"id":"$it","name":"$it","artist":"Artist"}""" } + "]}")
             "getLyricsBySongId" -> json(out, "\"lyricsList\":{" + (lyrics[params["id"]]?.let { "\"structuredLyrics\":[$it]" } ?: "") + "}")
             else -> json(out, error(70, "Not here"))
         }
@@ -207,6 +213,12 @@ class FakeNavidrome : AutoCloseable {
             is Reply.Busy -> {
                 val body = "{\"subsonic-response\":{\"status\":\"failed\",\"error\":{\"code\":0,\"message\":\"too many concurrent transcodes\"}}}".toByteArray()
                 out.write("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                out.write(body)
+                return out.flush()
+            }
+            is Reply.Unreadable -> {
+                val body = Random(1).nextBytes(reply.bytes)
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: audio/x-ms-wma\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
                 out.write(body)
                 return out.flush()
             }

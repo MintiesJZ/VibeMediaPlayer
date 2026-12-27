@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(65 service tests, 42 streaming tests, 3 for `LiveDownload`, 41 screenshot tests →
+(65 service tests, 52 streaming tests, 3 for `LiveDownload`, 46 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`)).
 What only the car can show (its launcher, the wheel, start-up) is checked in
 the car, over Wireless ADB.  (Up to 1.0.25 there were tests with the
@@ -477,7 +477,15 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   1.0.22 one slow to come replaced a choice made after it (up to 1.0.25 a
   song tapped in Up next, too).  If the music's been paused meanwhile, or
   another app has taken the speakers for good (`pauses`), it comes in
-  paused: it started by itself, over the radio even.
+  paused: it started by itself, over the radio even.  With no connection
+  it's asked for again every 4 s, for a minute (`Choice.fetch`): up to
+  1.0.26 it was asked for once, and music chosen in a dead spot never came.
+- Everything by an artist: their albums are asked for four at a time, and
+  one that doesn't come is asked for again (`artistSongs`; up to 1.0.26 it
+  was left out).
+- A library shuffle that's played to its end asks for its next songs until
+  there's a signal (`onQueueEnded`), and they come in paused if the
+  music's been paused, or lost the speakers for good, meanwhile.
 - Ogg is the first kind of file tried for a song (`KnownDurationExtractors`):
   one read back from the cache comes with nothing to say what it is, and
   seven other readers each had a look first.
@@ -518,6 +526,18 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   previous tell it to (`loadAfterError`): up to 1.0.25 a song skipped to,
   even one on disk, waited for the failed song's next try or the signal, and
   after the queue's last song was given up on, previous did nothing.
+- A song the player got but can't read (a copy damaged by a power cut, a
+  kind of file it doesn't know: `cantBeRead`) is taken off the disk and
+  fetched again once, then skipped.  Up to 1.0.26 it was tried four more
+  times first (half a minute of silence, each time it came up), and with
+  no signal it was taken for a lost connection, and waited for for good.
+- With under 5 s of a song left (skipped nearly to its end) the player
+  waits for some of the next one before it plays on.  If that one can't be
+  loaded, the app goes on to it at once (`loadListener`), to be dealt with
+  as above: up to 1.0.26 it "played" in silence until a key was pressed.
+- The session's `stop` pauses as well as stopping: still meant to be
+  playing, music on its way from the server, or the end of a navigation
+  prompt, started it again.
 - The look-ahead gives up on a song only when the server refuses it (five
   tries, until the next queue): no connection, a 5xx or a 429 don't count
   (`WaitForNetworkPolicy.isTemporary`), or a dead spot used up the tries of
@@ -603,7 +623,9 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   `onDestroy` take the note away.  Stopping again within ten minutes: the
   second time the next song is played (the song may be why), after that the
   queue comes back paused.
-- Failed scrobbles are queued and retried (`PendingScrobbles`).  A song
+- Failed scrobbles are queued and retried (`PendingScrobbles`).  A play's
+  time is when the song first really played (`playStartedAt`), not when it
+  came up: put back paused, it can be an hour later.  A song
   picked up part-way at start-up, past the point where its play is
   reported (half-way, or four minutes), was reported before the car was
   switched off: not again (`startPlayReport`).

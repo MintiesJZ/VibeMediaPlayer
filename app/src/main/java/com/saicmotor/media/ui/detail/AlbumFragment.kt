@@ -38,9 +38,10 @@ class AlbumFragment : RowsPageFragment() {
             primary   = PageButton(PLAY, getString(R.string.play), R.drawable.ic_play),
             secondary = PageButton(SHUFFLE, getString(R.string.shuffle), R.drawable.ic_shuffle)
         ))
-        val discs = d.songs.map { it.disc }.distinct()
+        // (0: the song doesn't say.)
+        val discs = d.songs.map { it.disc }.filter { it > 0 }.distinct()
         d.songs.forEachIndexed { i, song ->
-            if (discs.size > 1 && (i == 0 || d.songs[i - 1].disc != song.disc)) {
+            if (discs.size > 1 && song.disc > 0 && (i == 0 || d.songs[i - 1].disc != song.disc)) {
                 add(Row.Heading("Disc ${song.disc}"))
             }
             add(Row.Track(

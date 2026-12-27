@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.palette.graphics.Palette
+import coil.dispose
 import coil.load
 import com.saicmotor.media.R
 import com.saicmotor.media.databinding.FragmentNowPlayingBinding
@@ -48,6 +49,8 @@ class NowPlayingFragment : Fragment() {
     private var panelColor = Color.BLACK
     private var colorAnimator: ValueAnimator? = null
     private var userSeeking = false
+    /** The song that was playing as the seek bar was taken hold of. */
+    private var seekingIn: String? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -80,9 +83,13 @@ class NowPlayingFragment : Fragment() {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser) showTimes(progress.toLong(), bar.max.toLong())
             }
-            override fun onStartTrackingTouch(bar: SeekBar) { userSeeking = true }
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                userSeeking = true
+                seekingIn = current?.mediaId
+            }
             override fun onStopTrackingTouch(bar: SeekBar) {
-                Playback.seekTo(bar.progress.toLong())
+                // Not if the song ended meanwhile: it was the last one's bar.
+                if (current?.mediaId == seekingIn) Playback.seekTo(bar.progress.toLong())
                 userSeeking = false
             }
         })
@@ -119,6 +126,7 @@ class NowPlayingFragment : Fragment() {
         if (np == null) {
             b.empty.visibility = View.VISIBLE
             b.info.visibility  = View.GONE
+            b.cover.dispose()
             b.cover.setImageDrawable(null)
             shownArt = null
             animatePanelTo(ContextCompat.getColor(ctx, R.color.panel_placeholder))
@@ -192,6 +200,7 @@ class NowPlayingFragment : Fragment() {
         val ctx = requireContext()
         artFailed = false
         if (url == null) {
+            b.cover.dispose()   // the last song's, still on its way: it turned up on this one
             b.cover.setImageResource(R.drawable.panel_placeholder)
             animatePanelTo(ContextCompat.getColor(ctx, R.color.panel_placeholder))
             return

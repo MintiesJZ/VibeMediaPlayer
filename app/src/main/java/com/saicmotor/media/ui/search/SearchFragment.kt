@@ -255,7 +255,8 @@ class SearchFragment : RowsPageFragment() {
 
     private fun showKeyboard() {
         input.post {
-            requireContext().getSystemService(InputMethodManager::class.java)
+            // (Search may have been left meanwhile: the app crashed.)
+            context?.getSystemService(InputMethodManager::class.java)
                 ?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
         }
     }

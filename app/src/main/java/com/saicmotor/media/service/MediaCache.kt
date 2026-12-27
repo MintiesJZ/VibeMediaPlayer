@@ -168,6 +168,13 @@ object MediaCache {
         return length > 0 && c.isCached(key, 0, length)
     }
 
+    /** Takes a song off the disk: what's kept of it can't be read. */
+    fun drop(context: Context, mediaId: String) = try {
+        cache(context).removeResource(keyFor(mediaId))
+    } catch (_: Exception) {
+        // Only the cache.
+    }
+
     /** A song that ended short of its listed length, as kept (bytes): to ask the server about (see [cutShort]). */
     private const val KEY_RECHECK = "cmp_recheck"
     /** How long the server said a song is (bytes), the last time it was asked. */

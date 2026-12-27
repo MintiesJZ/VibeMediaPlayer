@@ -71,6 +71,8 @@ object Library {
 
     private const val TTL_MS = 3 * 60_000L
     private val cache = HashMap<String, Pair<Long, Any>>()
+    /** Times the cache has been cleared: a list asked for before then isn't kept (it's the old server's). */
+    private var cleared = 0
 
     fun init(context: Context) {
         if (!::source.isInitialized) source = SubsonicLibrarySource(context)
@@ -82,16 +84,18 @@ object Library {
 
     /** Runs [block] on the IO dispatcher; with [cacheKey], reuses a recent result. */
     suspend fun <T : Any> load(cacheKey: String? = null, block: LibrarySource.() -> T): T {
-        if (cacheKey != null) {
-            synchronized(cache) {
+        val clearedBefore = synchronized(cache) {
+            if (cacheKey != null) {
                 cache[cacheKey]?.let { (at, value) ->
                     @Suppress("UNCHECKED_CAST")
                     if (SystemClock.elapsedRealtime() - at < TTL_MS) return value as T
                 }
             }
+            cleared
         }
         val value = withContext(io) { source.block() }
         if (cacheKey != null) synchronized(cache) {
+            if (cleared != clearedBefore) return value
             val now = SystemClock.elapsedRealtime()
             cache.values.removeAll { (at, _) -> now - at >= TTL_MS }
             cache[cacheKey] = now to value
@@ -100,5 +104,5 @@ object Library {
     }
 
     /** Forget cached lists (after changing servers, or starring something). */
-    fun clearCache() = synchronized(cache) { cache.clear() }
+    fun clearCache() = synchronized(cache) { cleared++; cache.clear() }
 }

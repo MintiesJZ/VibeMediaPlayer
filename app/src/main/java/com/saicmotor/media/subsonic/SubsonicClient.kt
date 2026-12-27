@@ -132,6 +132,7 @@ object SubsonicClient {
     }
 
     /** Call after saving new settings so the next request regenerates auth. */
+    @Synchronized
     fun invalidateCache() {
         cachedConfig     = null
         cachedAuthParams = ""
