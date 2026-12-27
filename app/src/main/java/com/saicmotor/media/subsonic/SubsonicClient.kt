@@ -57,6 +57,19 @@ data class SubsonicResults(
     val songs:   List<SubsonicSong>
 )
 
+/** A line of a song's words, and when it's sung (0 if they aren't timed). */
+data class LyricLine(val atMs: Long, val text: String)
+
+/** A song's words, each line with its time if [synced]. */
+data class SubsonicLyrics(val synced: Boolean, val lines: List<LyricLine>) {
+    /** The line being sung at [positionMs] (-1: before the first). */
+    fun lineAt(positionMs: Long): Int = lines.indexOfLast { it.atMs <= positionMs }
+
+    companion object {
+        val NONE = SubsonicLyrics(synced = false, lines = emptyList())
+    }
+}
+
 data class SubsonicAlbumDetail(val album: SubsonicAlbum, val songs: List<SubsonicSong>)
 data class SubsonicArtistDetail(val artist: SubsonicArtist, val albums: List<SubsonicAlbum>)
 
@@ -236,6 +249,18 @@ object SubsonicClient {
         )
 
     /**
+     * A song's words, or [SubsonicLyrics.NONE].  Navidrome takes them from the
+     * song's tags, a file beside it or a plugin, and can send several (other
+     * languages, timed and not): the first with times, else the first.
+     */
+    fun getLyrics(cfg: SubsonicSettings.Config, songId: String): SubsonicLyrics {
+        val sent = fetch(cfg, "getLyricsBySongId", "id" to songId)
+            .optJSONObject("lyricsList")?.optJSONArray("structuredLyrics").mapObjects(::parseLyrics)
+            .filter { it.lines.isNotEmpty() }
+        return sent.firstOrNull { it.synced } ?: sent.firstOrNull() ?: SubsonicLyrics.NONE
+    }
+
+    /**
      * Tells the server a song is playing ([submission] = false) or was played
      * ([submission] = true, which updates play counts and "recently played").
      */
@@ -278,6 +303,18 @@ object SubsonicClient {
         track      = s.optInt("track", 0),
         disc       = s.optInt("discNumber", 0)
     )
+
+    private fun parseLyrics(o: JSONObject): SubsonicLyrics {
+        val synced = o.optBoolean("synced", false)
+        val sooner = o.optLong("offset", 0L)   // positive: every line comes sooner
+        val sent = o.optJSONArray("line").mapObjects { l ->
+            LyricLine(if (synced) (l.optLong("start", 0L) - sooner).coerceAtLeast(0L) else 0L, l.optString("value").trim())
+        }
+        // One blank line between verses at most, and none at either end.
+        val lines = sent.filterIndexed { i, l -> l.text.isNotEmpty() || (i > 0 && sent[i - 1].text.isNotEmpty()) }
+            .dropLastWhile { it.text.isEmpty() }
+        return SubsonicLyrics(synced, lines)
+    }
 
     private fun parseResults(o: JSONObject?) = SubsonicResults(
         artists = o?.optJSONArray("artist").mapObjects(::parseArtist),

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A speech bubble with a quote in it: the song's words. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M6,4 H18 C19.4,4 20.5,5.1 20.5,6.5 V14 C20.5,15.4 19.4,16.5 18,16.5 H11.5 L7.5,20 V16.5 H6 C4.6,16.5 3.5,15.4 3.5,14 V6.5 C3.5,5.1 4.6,4 6,4 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M10.3,8.3 V10.3 C10.3,11.4 9.7,12.1 8.7,12.4 M15.3,8.3 V10.3 C15.3,11.4 14.7,12.1 13.7,12.4"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+</vector>

@@ -84,6 +84,18 @@ object Sample {
             )
         }
     }
+    /** Made-up words, a line every 7 s from 0:12. */
+    val words = listOf(
+        "Headlights drawing lines along the bay", "Coffee going cold beside the dash",
+        "Every sign is pointing home the slow way", "Radio is half a song and half static",
+        "", "And we go golden, golden", "Past the last of the shops with the lights on",
+        "Golden, golden", "Holding the hour as long as we can",
+        "", "You read me every street name like a story", "I miss the turn and neither of us minds",
+        "The tide has got the car park to itself now, and the gulls are walking up and down the lines",
+        "Your window down, your hand is steering air", "",
+        "And we go golden, golden", "Past the last of the shops with the lights on",
+        "Golden, golden", "Holding the hour as long as we can", "Holding the hour as long as we can"
+    ).mapIndexed { i, text -> LyricLine(12_000L + i * 7_000L, text) }
     val genres = listOf("Rock" to 42, "Electronic" to 18, "Folk" to 11, "Jazz" to 9, "Hip-Hop" to 14,
         "Indie" to 37, "Ambient" to 6, "Soundtrack" to 4, "Pop" to 25, "Blues" to 3, "Classical" to 5, "Metal" to 8)
         .map { (n, c) -> SubsonicGenre(n, c, c * 11) }
@@ -94,6 +106,8 @@ class FakeLibrary(var configured: Boolean = true, var failWith: SubsonicExceptio
     var finds: ((String) -> Boolean)? = null
     /** What the server finds for a search, where it isn't the samples (null). */
     var results: ((String) -> SubsonicResults?)? = null
+    /** A song's words. */
+    var words: (String) -> SubsonicLyrics = { SubsonicLyrics(synced = true, lines = Sample.words) }
     /** Every search asked for, in order. */
     val searches = mutableListOf<String>()
     override val isConfigured get() = configured
@@ -123,6 +137,7 @@ class FakeLibrary(var configured: Boolean = true, var failWith: SubsonicExceptio
         else if (finds?.invoke(query) == false) SubsonicResults(emptyList(), emptyList(), emptyList())
         else SubsonicResults(Sample.artists.take(4), Sample.albums.drop(4).take(8), (0 until 6).flatMap { Sample.songs(it * 2, 2) })
     }
+    override fun lyrics(songId: String) = answer { words(songId) }
     override fun ping() = answer { SubsonicServerInfo("navidrome", "0.53.3") }
 }
 
@@ -487,6 +502,158 @@ class Shots {
         launch().snap("24_song_start_night")
     }
     @Test fun queue_night()    { nightMode(true); playing(); launch().apply { show(MainActivity.Destination.QUEUE) }.snap("11_queue_night") }
+
+    // Lyrics
+
+    private fun MainActivity.lines(): androidx.recyclerview.widget.RecyclerView = findViewById(com.saicmotor.media.R.id.list)
+
+    /** The lines in the accent colour, which marks the one being sung. */
+    private fun MainActivity.lit(): List<String> {
+        val accent = androidx.core.content.ContextCompat.getColor(this, com.saicmotor.media.R.color.accent_ink)
+        val list = lines()
+        return (0 until list.childCount).map { list.getChildAt(it) as android.widget.TextView }
+            .filter { it.currentTextColor == accent }.map { it.text.toString() }
+    }
+
+    private fun MainActivity.message(): String {
+        val state = findViewById<android.view.View>(com.saicmotor.media.R.id.state)
+        return if (state.visibility != android.view.View.VISIBLE) ""
+               else state.findViewById<android.widget.TextView>(com.saicmotor.media.R.id.body).text.toString()
+    }
+
+    private fun at(ms: Long) { PlayerState.transport.value = PlayerState.transport.value.copy(positionMs = ms) }
+
+    /** The line being sung is lit and in view, as the song goes on and after a skip in it. */
+    @Test fun lyrics_night() {
+        nightMode(true); playing()
+        val a = launch().apply { show(MainActivity.Destination.LYRICS) }
+        a.snap("25_lyrics_night")
+        org.junit.Assert.assertEquals(listOf(Sample.words[10].text), a.lit())
+        at(89_500); settle()
+        org.junit.Assert.assertEquals("the next line", listOf(Sample.words[11].text), a.lit())
+        at(144_900); settle()
+        org.junit.Assert.assertEquals("near the end", listOf(Sample.words[18].text), a.lit())
+        at(3_000); settle()
+        org.junit.Assert.assertEquals("before the first line", emptyList<String>(), a.lit())
+        val first = a.lines().getChildAt(0) as android.widget.TextView
+        org.junit.Assert.assertEquals("from the top", Sample.words[0].text, first.text.toString())
+        org.junit.Assert.assertTrue("a line can be tapped", first.isClickable)
+    }
+
+    /** Touched, the page stays where it is for a while; a line tapped is gone to, and followed from there. */
+    @Test fun lyrics_scrolled_by_hand_and_tapped() {
+        nightMode(true); playing()
+        val a = launch().apply { show(MainActivity.Destination.LYRICS) }
+        settle()
+        val seeks = mutableListOf<Long>()
+        com.saicmotor.media.ui.common.Playback.controller = controllerNoting(seeks)
+        com.saicmotor.media.ui.common.Playback.seekTo(1)
+        org.junit.Assert.assertEquals("noted", listOf(1L), seeks)
+        seeks.clear()
+        val list = a.lines()
+        fun top() = (list.getChildAt(0) as android.widget.TextView).let { "${list.getChildAdapterPosition(it)} at ${it.top}" }
+        val before = top()
+        val now = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_CANCEL))
+            list.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, action, 600f, 300f, 0))
+        at(89_500); settle()
+        org.junit.Assert.assertEquals("still lit", listOf(Sample.words[11].text), a.lit())
+        org.junit.Assert.assertEquals("not moved", before, top())
+        val tapped = (0 until list.childCount).map { list.getChildAt(it) as android.widget.TextView }
+            .first { it.text.toString() == Sample.words[13].text }
+        tapped.performClick(); settle()
+        org.junit.Assert.assertEquals("gone to", listOf(Sample.words[13].atMs), seeks)
+        at(Sample.words[13].atMs); settle()
+        org.junit.Assert.assertEquals(listOf(Sample.words[13].text), a.lit())
+        org.junit.Assert.assertNotEquals("followed again", before, top())
+        com.saicmotor.media.ui.common.Playback.controller = null
+    }
+
+    /**
+     * A player's controls that note where they're told to go.  (Robolectric's
+     * own session drops what it's told: this one answers in its place.)
+     */
+    private fun controllerNoting(seeks: MutableList<Long>): android.support.v4.media.session.MediaControllerCompat {
+        val binder = Class.forName("android.media.session.ISessionController")
+        val session = java.lang.reflect.Proxy.newProxyInstance(binder.classLoader, arrayOf(binder)) { _, method, args ->
+            if (method.name == "seekTo") seeks += args.last() as Long
+            when (method.returnType) {
+                Boolean::class.javaPrimitiveType -> false
+                Int::class.javaPrimitiveType -> 0
+                Long::class.javaPrimitiveType -> 0L
+                android.os.IBinder::class.java -> android.os.Binder()
+                else -> null
+            }
+        }
+        val token = android.media.session.MediaSession.Token::class.java.getDeclaredConstructor(binder)
+            .apply { isAccessible = true }.newInstance(session)
+        return android.support.v4.media.session.MediaControllerCompat(
+            ApplicationProvider.getApplicationContext<Context>(),
+            android.support.v4.media.session.MediaSessionCompat.Token.fromToken(token))
+    }
+
+    /** Words with no times: all of them plain, to scroll by hand. */
+    @Test fun lyrics_not_timed_day() {
+        nightMode(false); playing()
+        fake.words = { SubsonicLyrics(synced = false, lines = Sample.words.map { it.copy(atMs = 0) }) }
+        val a = launch().apply { show(MainActivity.Destination.LYRICS) }
+        a.snap("26_lyrics_not_timed_day")
+        org.junit.Assert.assertEquals("none lit", emptyList<String>(), a.lit())
+        val first = a.lines().getChildAt(0) as android.widget.TextView
+        org.junit.Assert.assertEquals("from the top", Sample.words[0].text, first.text.toString())
+        org.junit.Assert.assertFalse("nowhere to go to", first.isClickable)
+    }
+
+    @Test fun lyrics_none_night() {
+        nightMode(true); playing()
+        fake.words = { SubsonicLyrics.NONE }
+        val a = launch().apply { show(MainActivity.Destination.LYRICS) }
+        a.snap("27_lyrics_none_night")
+        org.junit.Assert.assertEquals("No lyrics for this song.", a.message())
+        PlayerState.nowPlaying.value = null
+        settle()
+        org.junit.Assert.assertEquals("Nothing playing", a.message())
+    }
+
+    /** The song changes before the last one's words have come: only the new one's are shown. */
+    @Test fun lyrics_follow_the_song() {
+        nightMode(true); playing()
+        fake.words = { SubsonicLyrics(synced = false, lines = listOf(LyricLine(0, "Words of $it"))) }
+        val slow = Slow()
+        val a = launch()
+        Library.io = slow
+        a.show(MainActivity.Destination.LYRICS); settle()
+        org.junit.Assert.assertEquals("nothing yet", 0, a.lines().adapter!!.itemCount)
+        PlayerState.nowPlaying.value = PlayerState.nowPlaying.value!!.copy(mediaId = "sub:s3-1", title = "Breakwater")
+        settle()
+        slow.answerLatest(); settle()
+        slow.answer(); settle()
+        org.junit.Assert.assertEquals("Words of s3-1", (a.lines().getChildAt(0) as android.widget.TextView).text.toString())
+        org.junit.Assert.assertEquals(1, a.lines().adapter!!.itemCount)
+    }
+
+    /** As Navidrome sends them: timed ones first, the offset taken off, blank lines tidied. */
+    @Test fun lyrics_from_navidrome() {
+        FakeNavidrome().use { server ->
+            val cfg = com.saicmotor.media.data.SubsonicSettings.Config(server.url, "me", "secret")
+            server.lyrics["both"] = """{"lang":"eng","synced":false,"line":[{"value":"Not timed"}]},
+                {"displayArtist":"Artist","lang":"xxx","offset":500,"synced":true,"line":[{"start":0,"value":""},
+                {"start":300,"value":"First "},{"start":4000,"value":""},{"start":5000,"value":" "},{"start":9000,"value":"Second"},{"start":12000,"value":""}]}"""
+            server.lyrics["plain"] = """{"lang":"eng","synced":false,"line":[{"value":"One"},{"value":""},{"value":"Two"}]}"""
+            server.lyrics["blank"] = """{"lang":"eng","synced":false,"line":[{"value":""}]}"""
+            org.junit.Assert.assertEquals(
+                SubsonicLyrics(true, listOf(LyricLine(0, "First"), LyricLine(3_500, ""), LyricLine(8_500, "Second"))),
+                SubsonicClient.getLyrics(cfg, "both"))
+            org.junit.Assert.assertEquals(
+                SubsonicLyrics(false, listOf(LyricLine(0, "One"), LyricLine(0, ""), LyricLine(0, "Two"))),
+                SubsonicClient.getLyrics(cfg, "plain"))
+            org.junit.Assert.assertEquals(SubsonicLyrics.NONE, SubsonicClient.getLyrics(cfg, "blank"))
+            org.junit.Assert.assertEquals("none sent", SubsonicLyrics.NONE, SubsonicClient.getLyrics(cfg, "other"))
+        }
+    }
+
+    @Test fun nothing_queued_night() { nightMode(true); launch().apply { show(MainActivity.Destination.QUEUE) }.snap("28_nothing_queued_night") }
+
     @Test fun settings_night() { nightMode(true); playing(); launch().apply { show(MainActivity.Destination.SETTINGS) }.snap("12_settings_night") }
     @Test fun empty_first_run() { nightMode(true); fake.configured = false; launch().snap("13_first_run_night") }
     @Test fun offline_day() {

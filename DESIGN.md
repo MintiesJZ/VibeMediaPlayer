@@ -32,6 +32,12 @@ stays readable even on a white cover.
 Barlow throughout: it's drawn from road signs and number plates, so it
 suits a car. Its semi-condensed cut for titles, so long album names fit.
 
+## Lyrics
+
+34sp, to read at a glance. The line being sung is amber, near the top so
+what's next shows under it; the rest are `ink_3`. Lyrics with no times are
+all `ink`, with nothing lit.
+
 ## Size and shape
 
 - Nothing to press is smaller than 64dp; most controls are 80 to 116dp.

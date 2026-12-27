@@ -8,6 +8,7 @@ import com.saicmotor.media.subsonic.SubsonicArtist
 import com.saicmotor.media.subsonic.SubsonicArtistDetail
 import com.saicmotor.media.subsonic.SubsonicClient
 import com.saicmotor.media.subsonic.SubsonicGenre
+import com.saicmotor.media.subsonic.SubsonicLyrics
 import com.saicmotor.media.subsonic.SubsonicResults
 import com.saicmotor.media.subsonic.SubsonicServerInfo
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,6 +30,7 @@ interface LibrarySource {
     fun genres(): List<SubsonicGenre>
     fun genreAlbums(genre: String): List<SubsonicAlbum>
     fun search(query: String): SubsonicResults
+    fun lyrics(songId: String): SubsonicLyrics
     fun ping(): SubsonicServerInfo
 }
 
@@ -54,6 +56,7 @@ class SubsonicLibrarySource(context: Context) : LibrarySource {
     override fun genres() = SubsonicClient.getGenres(cfg)
     override fun genreAlbums(genre: String) = SubsonicClient.getAllAlbums(cfg, "byGenre", genre)
     override fun search(query: String) = SubsonicClient.search(cfg, query)
+    override fun lyrics(songId: String) = SubsonicClient.getLyrics(cfg, songId)
     override fun ping() = SubsonicClient.ping(cfg)
 }
 
@@ -88,7 +91,11 @@ object Library {
             }
         }
         val value = withContext(io) { source.block() }
-        if (cacheKey != null) synchronized(cache) { cache[cacheKey] = SystemClock.elapsedRealtime() to value }
+        if (cacheKey != null) synchronized(cache) {
+            val now = SystemClock.elapsedRealtime()
+            cache.values.removeAll { (at, _) -> now - at >= TTL_MS }
+            cache[cacheKey] = now to value
+        }
         return value
     }
 

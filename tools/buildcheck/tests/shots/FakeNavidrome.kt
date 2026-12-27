@@ -78,6 +78,9 @@ class FakeNavidrome : AutoCloseable {
     /** How each request for a song is answered, by the song's place (0, 1, …) and how many times it's been asked for (1, 2, …). */
     @Volatile var plan: (song: Int, attempt: Int) -> Reply = { _, _ -> Reply.Whole }
 
+    /** Songs' words, as Navidrome sends them (what's in "structuredLyrics"), by id. */
+    val lyrics = ConcurrentHashMap<String, String>()
+
     private val attempts = ConcurrentHashMap<String, AtomicInteger>()
     private val open = CopyOnWriteArrayList<Socket>()
     @Volatile private var server: ServerSocket = bind(0)
@@ -160,6 +163,7 @@ class FakeNavidrome : AutoCloseable {
             "getRandomSongs" -> beforeRandomSongs().let { json(out, "\"randomSongs\":{\"song\":[${songs.values.joinToString(",") { songJson(it) }}]}") }
             "getAlbum" -> beforeAlbum(params["id"].orEmpty()).let { json(out, "\"album\":{\"id\":\"al1\",\"name\":\"Album\",\"artist\":\"Artist\",\"song\":[" +
                 songs.values.joinToString(",") { songJson(it) } + "]}") }
+            "getLyricsBySongId" -> json(out, "\"lyricsList\":{" + (lyrics[params["id"]]?.let { "\"structuredLyrics\":[$it]" } ?: "") + "}")
             else -> json(out, error(70, "Not here"))
         }
     }

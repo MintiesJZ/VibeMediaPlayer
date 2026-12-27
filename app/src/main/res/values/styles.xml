@@ -49,6 +49,13 @@
         <item name="android:textColor">@color/ink</item>
     </style>
 
+    <!-- A line of a song's words -->
+    <style name="Text.Lyric" parent="">
+        <item name="android:fontFamily">@font/barlow_medium</item>
+        <item name="android:textSize">34sp</item>
+        <item name="android:textColor">@color/ink</item>
+    </style>
+
     <style name="Text.Tab" parent="">
         <item name="android:fontFamily">@font/barlow_medium</item>
         <item name="android:textSize">27sp</item>

@@ -22,6 +22,9 @@
     <dimen name="tile_min_width">300dp</dimen>
     <dimen name="form_width">820dp</dimen>
     <dimen name="field_height">80dp</dimen>
+    <!-- Lyrics: where the line being sung is kept, and the space under the last one -->
+    <dimen name="lyrics_current_top">180dp</dimen>
+    <dimen name="lyrics_tail">380dp</dimen>
 
     <!-- Now-playing panel -->
     <dimen name="panel_padding">40dp</dimen>

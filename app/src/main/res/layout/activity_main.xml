@@ -25,7 +25,7 @@
         android:layout_weight="1"
         android:orientation="vertical">
 
-        <!-- Top bar: back, destinations, Up next, Settings -->
+        <!-- Top bar: back, destinations, Lyrics, Up next, Settings -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="@dimen/top_bar_height"
@@ -64,11 +64,24 @@
                 android:layout_weight="1"/>
 
             <ImageButton
+                android:id="@+id/tab_lyrics"
+                style="@style/IconButton"
+                android:layout_height="match_parent"
+                android:paddingTop="34dp"
+                android:paddingBottom="34dp"
+                android:background="@drawable/tab_background"
+                android:foreground="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/lyrics"
+                android:src="@drawable/ic_lyrics"
+                app:tint="@color/tab_text"/>
+
+            <ImageButton
                 android:id="@+id/tab_queue"
                 style="@style/IconButton"
                 android:layout_height="match_parent"
                 android:paddingTop="34dp"
                 android:paddingBottom="34dp"
+                android:layout_marginStart="@dimen/space_xs"
                 android:background="@drawable/tab_background"
                 android:foreground="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/up_next"

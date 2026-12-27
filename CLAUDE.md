@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(65 service tests, 42 streaming tests, 3 for `LiveDownload`, 34 screenshot tests →
+(65 service tests, 42 streaming tests, 3 for `LiveDownload`, 41 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`)).
 What only the car can show (its launcher, the wheel, start-up) is checked in
 the car, over Wireless ADB.  (Up to 1.0.25 there were tests with the
@@ -120,6 +120,20 @@ The widgets' buttons go straight to MediaService, as the notification's do
 (up to 1.0.22 they were a broadcast, which both the 2x1 and the 2x2
 widget's receivers heard: play / pause twice, next two songs), and a widget
 added is shown what the others show (`WidgetUpdater.refresh`).
+
+## Lyrics
+
+- The Lyrics page (`ui/lyrics`, the speech bubble in the top bar) shows what
+  Navidrome has for the song playing (`getLyricsBySongId`, from the song's
+  tags, a file beside it or a plugin).  Nothing's asked of any other
+  service: that would send it the song titles.
+- Navidrome can send several: the first with times is shown, else the first.
+  Its `offset` is taken off each line's time (OpenSubsonic: positive means
+  the words come sooner).
+- Timed: the line being sung is lit and kept in view, though not for 8 s
+  after the page is touched, and tapping a line goes to it (as far as the
+  song's come in, `seekInSong`).  Not timed: plain, scrolled by hand.
+- Never log the words, or commit real ones: the tests' are made up.
 
 ## Voice search
 
@@ -403,7 +417,8 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   Don't judge the colour by `adb reboot`: the one time it was tried
   (1.0.26-pre2, the car left on) the HAL's pass (`reqVehicleInitSignals`)
   came 11.8 s after boot, before the adapter service had subscribed
-  (13.4 s), and the battery was orange.
+  (13.4 s), and the battery was orange.  After normal starts with 1.0.26 it's
+  been green (the owner, 27 December 2026).
 
 ## Navidrome
 

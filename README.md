@@ -22,6 +22,7 @@ Other models, regions or firmware versions may not work.
 - Pre-caches the next 10 songs and their covers.
 - Browse albums, artists and genres, plus search as you type.
 - Search by voice: speech is worked out in the car, with no internet needed.
+- Lyrics that follow the song, for songs the server has them for.
 - Day and night themes that follow the car's theme.
 - Updates from Settings, installed when you say so.
 
@@ -31,5 +32,6 @@ Voice search uses [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and Ope
 
 ![Home, night skin](docs/screenshots/home-night.png)
 ![Album page, day skin](docs/screenshots/album-day.png)
+![Lyrics](docs/screenshots/lyrics-night.png)
 ![Library](docs/screenshots/library-night.png)
 ![Settings](docs/screenshots/settings-day.png)

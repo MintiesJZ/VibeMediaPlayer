@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The song's words.  The space under them lets the last line come up to
+     where the line being sung is kept. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/list"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingStart="36dp"
+        android:paddingEnd="36dp"
+        android:paddingTop="@dimen/space_s"
+        android:paddingBottom="@dimen/lyrics_tail"
+        android:clipToPadding="false"
+        android:scrollbars="none"/>
+
+    <com.saicmotor.media.ui.common.LoadStateView
+        android:id="@+id/state"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"/>
+</FrameLayout>

@@ -30,18 +30,19 @@ import com.saicmotor.media.ui.detail.ArtistFragment
 import com.saicmotor.media.ui.detail.GenreFragment
 import com.saicmotor.media.ui.home.HomeFragment
 import com.saicmotor.media.ui.library.LibraryFragment
+import com.saicmotor.media.ui.lyrics.LyricsFragment
 import com.saicmotor.media.ui.queue.QueueFragment
 import com.saicmotor.media.ui.search.SearchFragment
 import com.saicmotor.media.ui.settings.SettingsFragment
 
 /**
  * Split screen: the now-playing panel on the left, the library on the right
- * with Home / Search / Library tabs, Up next and Settings.  Album, artist
+ * with Home / Search / Library tabs, Lyrics, Up next and Settings.  Album, artist
  * and genre pages open over the current tab; Back returns.
  */
 class MainActivity : AppCompatActivity(), Navigator {
 
-    enum class Destination { HOME, SEARCH, LIBRARY, QUEUE, SETTINGS }
+    enum class Destination { HOME, SEARCH, LIBRARY, LYRICS, QUEUE, SETTINGS }
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var mediaBrowser: MediaBrowserCompat
@@ -117,6 +118,7 @@ class MainActivity : AppCompatActivity(), Navigator {
         binding.tabHome.setOnClickListener     { show(Destination.HOME) }
         binding.tabSearch.setOnClickListener   { show(Destination.SEARCH) }
         binding.tabLibrary.setOnClickListener  { show(Destination.LIBRARY) }
+        binding.tabLyrics.setOnClickListener   { show(Destination.LYRICS) }
         binding.tabQueue.setOnClickListener    { show(Destination.QUEUE) }
         binding.tabSettings.setOnClickListener { show(Destination.SETTINGS) }
         binding.back.setOnClickListener        { supportFragmentManager.popBackStack() }
@@ -181,6 +183,7 @@ class MainActivity : AppCompatActivity(), Navigator {
             Destination.HOME     -> HomeFragment()
             Destination.SEARCH   -> SearchFragment()
             Destination.LIBRARY  -> LibraryFragment()
+            Destination.LYRICS   -> LyricsFragment()
             Destination.QUEUE    -> QueueFragment()
             Destination.SETTINGS -> SettingsFragment()
         }
@@ -205,6 +208,7 @@ class MainActivity : AppCompatActivity(), Navigator {
         binding.tabHome.isSelected     = destination == Destination.HOME
         binding.tabSearch.isSelected   = destination == Destination.SEARCH
         binding.tabLibrary.isSelected  = destination == Destination.LIBRARY
+        binding.tabLyrics.isSelected   = destination == Destination.LYRICS
         binding.tabQueue.isSelected    = destination == Destination.QUEUE
         binding.tabSettings.isSelected = destination == Destination.SETTINGS
     }
