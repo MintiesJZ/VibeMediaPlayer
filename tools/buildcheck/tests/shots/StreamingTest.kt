@@ -1376,6 +1376,40 @@ class StreamingTest {
         s.onDestroy()
     }
 
+    /**
+     * Set to shuffle the library as the car starts, and an album was playing
+     * when it was switched off: with no signal yet, it carries on with the
+     * shuffle the album replaced, from the next song on disk.  (Silence,
+     * until there was a signal to deal a new one: 41 s in the car.)
+     */
+    @Test
+    fun afterAnAlbumTheShuffleStartsWithNoSignal() {
+        server.addSongs(5, seconds = 20)
+        val ids = server.songs.keys.toList()
+        val first = startLibraryShuffle()
+        drive(first, 15_000, until = { MediaCache.isCached(app, "sub:${ids[1]}") })
+        assertEquals("on its first song", ids[0], first.current)
+        first.chooseAlbumFrom(4)
+        drive(first, 10_000, until = { heard.any { it.first == 4 } })
+        drive(first, 2_000)
+        assertEquals("the album was playing", ResumeStore.QueueKind.BROWSE, ResumeStore(app).load()!!.kind)
+        first.onDestroy()
+        freshCache()
+        heard.clear()
+        server.goDown()
+        com.saicmotor.media.data.PlaybackSettings.setStartupMode(app, com.saicmotor.media.data.PlaybackSettings.StartupMode.SHUFFLE_LIBRARY)
+        try {
+            val s = startService()
+            drive(s, 5_000, until = { heard.isNotEmpty() })
+            assertEquals("the shuffle's next song, at once", 1 to 0, heard.firstOrNull())
+            drive(s, 2_000)
+            assertEquals("a shuffle again", ResumeStore.QueueKind.LIBRARY, ResumeStore(app).load()!!.kind)
+            s.onDestroy()
+        } finally {
+            com.saicmotor.media.data.PlaybackSettings.setStartupMode(app, com.saicmotor.media.data.PlaybackSettings.StartupMode.RESUME)
+        }
+    }
+
     /** The radio comes on as a library shuffle's next songs are on their way: they don't take the speakers back from it. */
     @Test
     fun aLibraryShufflesNextSongsDontPlayOverTheRadio() {

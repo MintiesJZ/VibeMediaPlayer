@@ -52,6 +52,7 @@ class ResumeStore(private val context: Context) {
     // Looked up each time: after an update the file can be moved in under us (Storage.migrate).
     private val prefs get() = Storage.prefs(context, PREFS)
     private val snapshotFile = File(Storage.context(context).filesDir, SNAPSHOT_FILE)
+    private val shuffleFile  = File(Storage.context(context).filesDir, SHUFFLE_FILE)
 
     fun load(): State? {
         val source = prefs.getString(K_SOURCE, null) ?: return null
@@ -67,8 +68,13 @@ class ResumeStore(private val context: Context) {
     }
 
     fun saveQueue(source: String, kind: QueueKind, parentId: String?) {
-        prefs.edit()
-            .putString(K_SOURCE, source)
+        val edit = prefs.edit()
+        // An album, say, replacing a library shuffle: that's kept ([replacedShuffle]).
+        if (kind != QueueKind.LIBRARY && prefs.getString(K_KIND, null) == QueueKind.LIBRARY.name &&
+            snapshotFile.renameTo(shuffleFile)) {
+            edit.putString(K_SHUFFLE_ITEM, prefs.getString(K_ITEM, null))
+        }
+        edit.putString(K_SOURCE, source)
             .putString(K_KIND, kind.name)
             .putString(K_PARENT, parentId)
             .apply()
@@ -132,8 +138,21 @@ class ResumeStore(private val context: Context) {
     }
 
     /** The queue saved by [saveSnapshot], in play order (empty if none).  Blocking file read. */
-    fun loadSnapshot(): List<SavedItem> = try {
-        val array = JSONArray(snapshotFile.readText())
+    fun loadSnapshot(): List<SavedItem> = readSongs(snapshotFile)
+
+    /**
+     * The library shuffle that the saved queue replaced: the song it was on,
+     * and its songs in play order.  Null if there's none, or it was replaced
+     * before its songs were saved.  Blocking file read.
+     */
+    fun replacedShuffle(): Pair<SavedItem, List<SavedItem>>? {
+        val item  = prefs.getString(K_SHUFFLE_ITEM, null)?.let(::parseItem) ?: return null
+        val songs = readSongs(shuffleFile)
+        return if (songs.any { it.mediaId == item.mediaId }) item to songs else null
+    }
+
+    private fun readSongs(file: File): List<SavedItem> = try {
+        val array = JSONArray(file.readText())
         (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(::objectToItem) }
     } catch (_: Exception) {
         emptyList()
@@ -176,11 +195,13 @@ class ResumeStore(private val context: Context) {
     companion object {
         private const val PREFS           = "resume_state"
         private const val SNAPSHOT_FILE   = "queue_snapshot.json"
+        private const val SHUFFLE_FILE    = "replaced_shuffle.json"
         private const val K_SOURCE        = "source"
         private const val K_KIND          = "kind"
         private const val K_PARENT        = "parent_id"
         private const val K_ITEM          = "item"
         private const val K_POSITION      = "position_ms"
+        private const val K_SHUFFLE_ITEM  = "replaced_shuffle_item"
         private const val K_PLAYING_AT      = "playing_at"
         private const val K_PLAYING_BOOT    = "playing_boot"
         private const val K_PLAYING_VERSION = "playing_version"

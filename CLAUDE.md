@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(65 service tests, 52 streaming tests, 3 for `LiveDownload`, 46 screenshot tests →
+(66 service tests, 53 streaming tests, 3 for `LiveDownload`, 46 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`)).
 What only the car can show (its launcher, the wheel, start-up) is checked in
 the car, over Wireless ADB.  (Up to 1.0.25 there were tests with the
@@ -593,6 +593,11 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   look-ahead finds the next song there instead of downloading it again.
 - Start-up restores the queue from a snapshot in device storage and plays
   without the network; in shuffle it starts at the first fully cached song.
+  Set to shuffle the library, with an album (or anything else) playing at
+  switch-off, it carries on with the library shuffle that replaced
+  (`ResumeStore.replacedShuffle`, kept as the album's queue is saved): up to
+  1.0.27 it wasn't kept, and the car sat in silence until there was a signal
+  to deal a new one (41 s after boot, not ~17 s; for good with no signal).
   A queue that had finished (its last song within 5 s of the end) starts
   from the top: up to 1.0.25 the car started in silence, at the song's end.
   It does so when the launcher asks, not before ("Quiet while the car

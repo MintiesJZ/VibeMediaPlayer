@@ -110,6 +110,27 @@ class ServiceTest {
         store.saveSnapshot((0 until 8).map(::item))
     }
 
+    /** A library shuffle an album replaces is kept, on the song it was on, but not one whose songs weren't saved yet. */
+    @Test
+    fun theShuffleAnAlbumReplacesIsKept() {
+        val store = ResumeStore(app)
+        fun shuffle(on: Int) {
+            store.saveQueue(MediaService.ONLINE_ROOT, ResumeStore.QueueKind.LIBRARY, null)
+            store.saveItem(item(on), 0L)
+        }
+        shuffle(on = 12)
+        store.saveSnapshot((10 until 20).map(::item))
+        savePlayingState()
+        savePlayingState()     // another album after it: still the shuffle
+        val (on, songs) = store.replacedShuffle()!!
+        assertEquals("sub:s12", on.mediaId)
+        assertEquals((10 until 20).map(::item), songs)
+        assertEquals("the album's own songs", 8, store.loadSnapshot().size)
+        shuffle(on = 30)       // replaced at once: what's saved is still the album's
+        savePlayingState()
+        assertEquals(null, store.replacedShuffle())
+    }
+
     private fun launcherCommand(event: Int) = Intent()
         .setComponent(ComponentName(app, MediaService::class.java))
         .putExtra(CommandParcelable.COMMAND_KEY, CommandParcelable(event, "com.saicmotor.launcher", 0, -1))

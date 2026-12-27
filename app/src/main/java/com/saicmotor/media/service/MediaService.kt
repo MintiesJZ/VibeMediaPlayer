@@ -2804,13 +2804,22 @@ class MediaService : MediaBrowserServiceCompat() {
         }
     }
 
-    /** Rebuilds the queue from the saved copy (see [launchRestore]).  False if there isn't one to use. */
-    private suspend fun restoreFromSnapshot(mode: PlaybackSettings.StartupMode, saved: ResumeStore.State, play: Boolean): Boolean {
+    /**
+     * Rebuilds the queue from the saved copy (see [launchRestore]).  False if
+     * there isn't one to use.  [songs]: its songs, if they've been read already.
+     */
+    private suspend fun restoreFromSnapshot(mode: PlaybackSettings.StartupMode, saved: ResumeStore.State, play: Boolean,
+                                            songs: List<ResumeStore.SavedItem>? = null): Boolean {
         if (saved.source != ONLINE_ROOT) return false
-        val library = saved.kind == ResumeStore.QueueKind.LIBRARY
         // "Shuffle the library" at start-up: a saved library shuffle is just
-        // that, so carry on with it; any other saved queue isn't.
-        if (mode == PlaybackSettings.StartupMode.SHUFFLE_LIBRARY && !library) return false
+        // that, so carry on with it; any other saved queue isn't, but the
+        // shuffle it replaced is.  (That wasn't kept: after an album, the
+        // car started in silence until there was a signal to deal a new one.)
+        if (mode == PlaybackSettings.StartupMode.SHUFFLE_LIBRARY && saved.kind != ResumeStore.QueueKind.LIBRARY) {
+            val (item, shuffle) = resumeStore.replacedShuffle() ?: return false
+            val replaced = saved.copy(kind = ResumeStore.QueueKind.LIBRARY, parentId = null, item = item, positionMs = 0L)
+            return restoreFromSnapshot(mode, replaced, play, shuffle)
+        }
         val cfg = subsonicCfg() ?: return false
         // The song had (all but) finished: if it was the queue's last, there's
         // nothing left to carry on with, so it starts from the top, as
@@ -2831,7 +2840,7 @@ class MediaService : MediaBrowserServiceCompat() {
             if (mode != PlaybackSettings.StartupMode.SHUFFLE_LIBRARY && !songOver) {
                 loading = saved.item?.let { savedToPlayable(it, cfg) }?.also { loadFirst(it, saved.positionMs) }
             }
-            val snapshot = resumeStore.loadSnapshot()
+            val snapshot = songs ?: resumeStore.loadSnapshot()
             traceQueueRead()
             val current  = saved.item?.let { s -> snapshot.indexOfFirst { it.mediaId == s.mediaId } } ?: -1
             var startAt  = current.coerceAtLeast(0)
