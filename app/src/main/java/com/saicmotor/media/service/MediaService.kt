@@ -281,6 +281,9 @@ class MediaService : MediaBrowserServiceCompat() {
 
         /** After a pause, how long the music's own sound can still be heard (so it isn't "another app"). */
         private const val OWN_SOUND_FADE_MS = 1_000L
+        /** After a call or a prompt: how long its sound is given to end, and how often it's looked at. */
+        private const val QUIET_WAIT_MS  = 10_000L
+        private const val QUIET_CHECK_MS = 250L
         /** Start-up timing: the first song was partly downloaded (size unknown). */
         private const val PARTLY = -2
         /** A launcher "play" this soon after the play/pause key was reported came from it. */
@@ -688,16 +691,8 @@ class MediaService : MediaBrowserServiceCompat() {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 focusAway = false
-                if (pausedByFocusLoss) {
-                    pausedByFocusLoss = false
-                    // Something else started playing while we were paused
-                    // (YouTube during a navigation prompt): leave it be.
-                    if (otherAppIsPlaying()) {
-                        Log.i(TAG, "Focus back, but another app is playing — staying paused")
-                    } else {
-                        player.play()
-                    }
-                }
+                Log.i(TAG, "The speakers are back" + if (pausedByFocusLoss) "" else " (the music wasn't playing)")
+                if (pausedByFocusLoss) carryOnOnceQuiet()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -705,6 +700,7 @@ class MediaService : MediaBrowserServiceCompat() {
                 // Meant to be playing, not just playing: a song still
                 // loading used to start over the call once it had loaded.
                 focusAway = true
+                Log.i(TAG, "The speakers are away for a moment ($change)")
                 if (player.playWhenReady) {
                     pausedByFocusLoss = true
                     player.pause()
@@ -728,6 +724,38 @@ class MediaService : MediaBrowserServiceCompat() {
                 yieldedAt = SystemClock.elapsedRealtime()
                 Log.i(TAG, "Another app took the speakers; steering-wheel keys will follow it")
             }
+        }
+    }
+
+    private var carryOnJob: Job? = null
+
+    /**
+     * The speakers are ours again after a call or a prompt: carry on, once
+     * nothing else is heard.  What had them can let go before its last words
+     * are out (and after a short one our own sound is still fading), so
+     * it's given [QUIET_WAIT_MS].  Something still playing then started while
+     * we were paused (YouTube during a navigation prompt): left be.  (Up to
+     * 1.0.28 it was looked at once, and the music stayed paused for good.)
+     */
+    private fun carryOnOnceQuiet() {
+        carryOnJob?.cancel()
+        carryOnJob = serviceScope.launch {
+            var waited = 0L
+            // Until then it's still paused for the prompt: pause, or the
+            // speakers going again, says otherwise.
+            while (pausedByFocusLoss && !focusAway && !player.playWhenReady) {
+                if (!otherAppIsPlaying()) {
+                    if (waited > 0) Log.i(TAG, "Quiet after ${waited} ms: carrying on")
+                    player.play()
+                } else if (waited >= QUIET_WAIT_MS) {
+                    Log.i(TAG, "Focus back, but another app is playing — staying paused")
+                    pausedByFocusLoss = false
+                } else {
+                    delay(QUIET_CHECK_MS)
+                    waited += QUIET_CHECK_MS
+                }
+            }
+            if (player.playWhenReady) pausedByFocusLoss = false
         }
     }
 

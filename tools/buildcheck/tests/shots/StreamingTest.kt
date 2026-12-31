@@ -607,6 +607,71 @@ class StreamingTest {
         s.onDestroy()
     }
 
+    /** Playing, then interrupted by a prompt that hands the speakers back while [sounding]. */
+    private fun promptStillSounding(): MediaService {
+        server.addSongs(1, seconds = 60)
+        val s = startPlaying()
+        drive(s, 20_000, until = { s.player().isPlaying })
+        s.speakers(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        sounding(true)
+        drive(s, 500)
+        s.speakers(android.media.AudioManager.AUDIOFOCUS_GAIN)
+        drive(s, 1_000)
+        assertTrue("not over its last words", !s.player().playWhenReady)
+        return s
+    }
+
+    /** Something other than the music can be heard. */
+    private fun sounding(on: Boolean) = audio.setIsMusicActive(on)
+
+    /**
+     * The phone's assistant gives the speakers back before its last words
+     * are out: the music carries on after them.  (It was looked at once, as
+     * the speakers came back, and stayed paused for good.)
+     */
+    @Test
+    fun theMusicCarriesOnAfterAPromptsLastWords() {
+        val s = promptStillSounding()
+        sounding(false)
+        drive(s, 500)
+        assertTrue("carries on", s.player().playWhenReady)
+        s.onDestroy()
+    }
+
+    /** Something that plays on after a prompt was started meanwhile: the music leaves it be, also once it ends. */
+    @Test
+    fun somethingStartedDuringAPromptIsLeftBe() {
+        val s = promptStillSounding()
+        drive(s, 12_000)
+        assertTrue("not over it", !s.player().playWhenReady)
+        sounding(false)
+        drive(s, 1_000)
+        assertTrue("nor long after", !s.player().playWhenReady)
+        s.playPauseButton()
+        assertTrue("plays when asked", s.player().playWhenReady)
+        s.onDestroy()
+    }
+
+    /** Paused, or the speakers taken for good, during a prompt's last words: the music stays off. */
+    @Test
+    fun pausedDuringAPromptsLastWordsStaysPaused() {
+        val s = promptStillSounding()
+        s.controls().onPause()
+        sounding(false)
+        drive(s, 1_000)
+        assertTrue("paused stays paused", !s.player().playWhenReady)
+        s.playPauseButton()
+        s.speakers(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        sounding(true)
+        s.speakers(android.media.AudioManager.AUDIOFOCUS_GAIN)
+        drive(s, 500)
+        s.speakers(android.media.AudioManager.AUDIOFOCUS_LOSS)
+        sounding(false)
+        drive(s, 1_000)
+        assertTrue("and off for the radio", !s.player().playWhenReady)
+        s.onDestroy()
+    }
+
     /** The play / pause button while a song is still loading pauses it (it did nothing: the song wasn't "playing" yet). */
     @Test
     fun thePauseButtonPausesASongStillLoading() {

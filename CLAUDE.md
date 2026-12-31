@@ -67,7 +67,7 @@ repository is MintiesJZ/VibeMediaPlayer, and GitHub sends the old address on.
 
 `tools/buildcheck` builds the app's sources with the same dependencies as
 `app/build.gradle` and runs the Robolectric tests in `tools/buildcheck/tests`
-(66 service tests, 53 streaming tests, 3 for `LiveDownload`, 46 screenshot tests →
+(66 service tests, 56 streaming tests, 3 for `LiveDownload`, 46 screenshot tests →
 `tools/buildcheck/app/build/shots`, 19 for voice search (`VoiceTest`)).
 What only the car can show (its launcher, the wheel, start-up) is checked in
 the car, over Wireless ADB.  (Up to 1.0.25 there were tests with the
@@ -343,7 +343,10 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   the network, used to start once it had loaded, over the call, or taking
   the speakers back from the radio.  Play pressed while they're away for a
   moment asks for them again (`focusAway`), so the car refuses it during a
-  call.
+  call.  When they come back the music waits up to 10 s for whatever had
+  them to fall quiet (`carryOnOnceQuiet`), then carries on; up to 1.0.28 it
+  looked once, and last words still sounding kept it paused for good.  The
+  log says when they go and come back.
 - **"Playing" includes loading** (`playingOrLoading`), for the session, the
   widgets, the notification and the play / pause button: a song loading
   with play wanted is shown as playing and pause pauses it.  The session is
