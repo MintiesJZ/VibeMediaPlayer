@@ -345,8 +345,12 @@ added is shown what the others show (`WidgetUpdater.refresh`).
   moment asks for them again (`focusAway`), so the car refuses it during a
   call.  When they come back the music waits up to 10 s for whatever had
   them to fall quiet (`carryOnOnceQuiet`), then carries on; up to 1.0.28 it
-  looked once, and last words still sounding kept it paused for good.  The
-  log says when they go and come back.
+  looked once, and last words still sounding kept it paused for good.  (In
+  the car, a message answered by voice over Android Auto: it gave the
+  speakers back 0.14 s before its "OK, sent" had ended; after longer answers
+  0.8 s after.)  The log says when they go and come back, though the head
+  unit drops some lines: `dumpsys audio` keeps every request for the
+  speakers, and every start and stop, with times.
 - **"Playing" includes loading** (`playingOrLoading`), for the session, the
   widgets, the notification and the play / pause button: a song loading
   with play wanted is shown as playing and pause pauses it.  The session is
